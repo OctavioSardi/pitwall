@@ -1,0 +1,16 @@
+{
+  "name": "pitwall",
+  "private": true,
+  "packageManager": "pnpm@10.33.4",
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "sharp"]
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"./packages/*\" --filter \"./apps/api\" --filter \"./apps/mcp\" --filter \"./apps/dashboard\" build",
+    "typecheck": "pnpm --filter @pitwall/contracts build && pnpm --filter @pitwall/data build && pnpm --filter @pitwall/api typecheck && pnpm --filter @pitwall/mcp typecheck && pnpm --filter @pitwall/dashboard typecheck",
+    "test": "pnpm --filter @pitwall/contracts build && pnpm --filter @pitwall/data build && pnpm --filter @pitwall/contracts test && pnpm --filter @pitwall/api test",
+    "dev:api": "pnpm --filter @pitwall/api dev",
+    "dev:dashboard": "pnpm --filter @pitwall/dashboard dev",
+    "start:mcp": "pnpm --filter @pitwall/mcp start"
+  }
+}

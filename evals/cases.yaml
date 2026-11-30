@@ -1,0 +1,159 @@
+# Deterministic tool-use cases. Expected values come from the frozen Jolpica
+# and OpenF1 captures, not from a model.
+- id: tool_catalog
+  tool: __tools_list__
+  arguments: {}
+  expect:
+    - path: names
+      contains: get_current_session_state
+    - path: names
+      contains: get_live_timing
+    - path: names
+      contains: get_standings
+    - path: names
+      contains: get_race_results
+    - path: names
+      contains: analyze_laps
+    - path: names
+      contains: analyze_pits_and_stints
+    - path: names
+      contains: compare_drivers
+
+- id: standings_2024_champion
+  tool: get_standings
+  arguments:
+    season: 2024
+  expect:
+    - path: standings.0.driverId
+      equals: max_verstappen
+    - path: standings.0.code
+      equals: VER
+    - path: standings.0.points
+      equals: 437
+    - path: standings.0.wins
+      equals: 9
+    - path: standings.1.driverId
+      equals: norris
+    - path: standings.1.points
+      equals: 374
+    - path: round
+      equals: 24
+
+- id: constructors_2024_leader
+  tool: get_constructor_standings
+  arguments:
+    season: 2024
+  expect:
+    - path: standings.0.constructorId
+      equals: mclaren
+    - path: standings.0.points
+      equals: 666
+
+- id: british_1950_winner
+  tool: get_race_results
+  arguments:
+    season: 1950
+    round: 1
+  expect:
+    - path: raceName
+      equals: British Grand Prix
+    - path: results.0.driverId
+      equals: farina
+    - path: results.0.constructorId
+      equals: alfa
+    - path: results.0.points
+      equals: 9
+
+- id: abu_dhabi_2024_winner
+  tool: get_race_results
+  arguments:
+    season: 2024
+    round: 24
+  expect:
+    - path: raceName
+      equals: Abu Dhabi Grand Prix
+    - path: results.0.driverId
+      equals: norris
+    - path: results.0.points
+      equals: 25
+
+- id: singapore_2023_session_state
+  tool: get_current_session_state
+  arguments: {}
+  expect:
+    - path: sessionKey
+      equals: 9165
+    - path: year
+      equals: 2023
+    - path: location
+      equals: Marina Bay
+    - path: circuit
+      equals: Singapore
+    - path: type
+      equals: Race
+    - path: leader.driverNumber
+      equals: 55
+
+- id: singapore_2023_live_timing_leader
+  tool: get_live_timing
+  arguments:
+    sessionKey: 9165
+  expect:
+    - path: source
+      equals: historical
+    - path: rows.0.driverNumber
+      equals: 55
+    - path: rows.0.position
+      equals: 1
+    - path: rows.0.acronym
+      equals: SAI
+    - path: rows.1.driverNumber
+      equals: 4
+
+- id: verstappen_singapore_best_lap
+  tool: analyze_laps
+  arguments:
+    sessionKey: 9165
+    driverNumber: 1
+  expect:
+    - path: drivers.0.driverNumber
+      equals: 1
+    - path: drivers.0.bestLap
+      equals: 96.575
+    - path: drivers.0.bestLapNumber
+      equals: 61
+    - path: drivers.0.pitStops
+      equals: 1
+    - path: drivers.0.compounds.0
+      equals: HARD
+    - path: drivers.0.compounds.1
+      equals: MEDIUM
+
+- id: compare_verstappen_leclerc
+  tool: compare_drivers
+  arguments:
+    sessionKey: 9165
+    driverA: 1
+    driverB: 16
+  expect:
+    - path: drivers.0.bestLap
+      equals: 96.575
+    - path: drivers.1.bestLap
+      equals: 98.275
+    - path: bestLapDelta
+      equals: 1.7
+
+- id: pit_count
+  tool: analyze_pits_and_stints
+  arguments:
+    sessionKey: 9165
+    driverNumber: 16
+  expect:
+    - path: driverNumber
+      equals: 16
+    - path: pitStops
+      equals: 1
+    - path: stints.0.compound
+      equals: SOFT
+    - path: stints.1.compound
+      equals: HARD

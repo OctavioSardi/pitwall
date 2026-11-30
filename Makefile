@@ -1,0 +1,39 @@
+.PHONY: setup up down seed dbt replay check test test-py test-ts test-eval build
+
+setup:
+	cd python && uv sync
+	pnpm install
+
+up:
+	docker compose up -d --build
+
+down:
+	docker compose down -v
+
+seed:
+	cd python && uv run pitwall db init && uv run pitwall seed
+
+dbt:
+	cd python && uv run --extra dbt dbt build --project-dir ../dbt --profiles-dir ../dbt
+
+replay:
+	cd python && uv run pitwall live replay
+
+check:
+	cd python && uv run pitwall check
+
+test-py:
+	cd python && uv run pytest
+
+test-ts:
+	pnpm test
+
+test-eval:
+	pnpm --filter @pitwall/api build
+	pnpm --filter @pitwall/mcp build
+	cd python && uv run pytest -m eval
+
+test: test-py test-ts test-eval
+
+build:
+	pnpm build
