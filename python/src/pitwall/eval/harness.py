@@ -87,7 +87,8 @@ def run_suite(*, persist: bool = False, port: int = 4017) -> dict[str, Any]:
     mcp_dist = root / "apps" / "mcp" / "dist" / "index.js"
     if not api_dist.is_file() or not mcp_dist.is_file():
         raise FileNotFoundError(
-            "Build the TypeScript apps first: pnpm --filter @pitwall/api build "
+            "Build the TypeScript apps first: pnpm --filter @pitwall/contracts build "
+            "&& pnpm --filter @pitwall/data build && pnpm --filter @pitwall/api build "
             "&& pnpm --filter @pitwall/mcp build"
         )
     cases = load_cases()

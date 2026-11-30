@@ -29,6 +29,8 @@ test-ts:
 	pnpm test
 
 test-eval:
+	pnpm --filter @pitwall/contracts build
+	pnpm --filter @pitwall/data build
 	pnpm --filter @pitwall/api build
 	pnpm --filter @pitwall/mcp build
 	cd python && uv run pytest -m eval

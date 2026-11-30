@@ -53,7 +53,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @pitwall/api build && pnpm --filter @pitwall/mcp build
+      - run: pnpm --filter @pitwall/contracts build && pnpm --filter @pitwall/data build && pnpm --filter @pitwall/api build && pnpm --filter @pitwall/mcp build
       - name: MCP fixture evaluation
         working-directory: python
         run: |

@@ -9,7 +9,7 @@ From the repo root, with uv and pnpm on `PATH`:
 ```bash
 cd python && uv sync && uv run pytest && uv run ruff check src tests
 pnpm install && pnpm test && pnpm typecheck
-cd python && uv run pytest -m eval    # after pnpm --filter @pitwall/api build and the mcp build
+cd python && uv run pytest -m eval    # after contracts, data, api, and mcp are built
 ```
 
 Integration tests (`pytest -m integration`) need Compose. Don't start them if ClickHouse and Postgres are not up.
