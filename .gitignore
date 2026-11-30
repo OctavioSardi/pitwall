@@ -12,6 +12,7 @@ coverage/
 dbt/target/
 dbt/dbt_packages/
 dbt/logs/
+dbt/.user.yml
 evals/report.json
 *.pyc
 .DS_Store
