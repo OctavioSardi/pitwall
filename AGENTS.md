@@ -33,4 +33,4 @@ Put it in `evals/cases.yaml`. `tool` is the MCP tool name. `expect` entries use 
 
 ## Out of scope unless asked
 
-Full-history backfill, FastF1 cache downloads, and a live MQTT session. Those are tracked in `ROADMAP.md`. A token is not available in this repo; don't invent one.
+A multi-decade backfill, a live MQTT session, and a live SignalR connection. Replay and the recorded SignalR frames cover CI. `OPENF1_TOKEN` and `F1TV_SUBSCRIPTION_TOKEN` stay in the environment. Don't invent either token.

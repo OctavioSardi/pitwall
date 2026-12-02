@@ -34,6 +34,7 @@ describe("serving catalog matches the API contract", () => {
       SessionStateResponse.parse({
         ...session,
         source: "historical",
+        mode: "HISTORICAL",
         leader: {
           driverNumber: timing.rows[0].driverNumber,
           acronym: timing.rows[0].acronym,

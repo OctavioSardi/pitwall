@@ -32,6 +32,46 @@ describe("fixture API", () => {
 
     const missing = await app.inject({ method: "GET", url: "/v1/standings?season=1492" });
     expect(missing.statusCode).toBe(404);
+
+    const season = await app.inject({ method: "GET", url: "/v1/standings?season=2026" });
+    expect(season.json().standings[0]).toMatchObject({ driverId: "antonelli", points: 427, wins: 10 });
+
+    const control = await app.inject({ method: "GET", url: "/v1/sessions/9165/race-control" });
+    expect(control.json()).toMatchObject({ trackStatus: "CHEQUERED", safetyCarDeployments: 2 });
+    expect(control.json().messages[0].message).toBe("GREEN LIGHT - PIT EXIT OPEN");
+
+    const weather = await app.inject({ method: "GET", url: "/v1/sessions/9165/weather" });
+    expect(weather.json().latest).toMatchObject({ airTemperature: 29.4, trackTemperature: 35, rainfall: 0 });
+
+    const telemetry = await app.inject({ method: "GET", url: "/v1/sessions/9165/telemetry?driverNumber=1" });
+    expect(telemetry.json().drivers[0].samples[0].speed).toBe(280);
+
+    const open = await app.inject({
+      method: "POST",
+      url: "/v1/internal/mcp-usage",
+      payload: { toolName: "get_standings", success: true, latencyMs: 4 },
+    });
+    expect(open.statusCode).toBe(204);
+    await app.close();
+  });
+
+  it("rejects mcp usage logging when the internal token does not match", async () => {
+    process.env.PITWALL_INTERNAL_TOKEN = "secret";
+    const app = buildApp(store);
+    const denied = await app.inject({
+      method: "POST",
+      url: "/v1/internal/mcp-usage",
+      payload: { toolName: "get_standings", success: true, latencyMs: 4 },
+    });
+    expect(denied.statusCode).toBe(401);
+    const allowed = await app.inject({
+      method: "POST",
+      url: "/v1/internal/mcp-usage",
+      headers: { "x-pitwall-token": "secret" },
+      payload: { toolName: "get_standings", success: true, latencyMs: 4 },
+    });
+    expect(allowed.statusCode).toBe(204);
+    delete process.env.PITWALL_INTERNAL_TOKEN;
     await app.close();
   });
 });

@@ -1,0 +1,106 @@
+{
+  "snapshot": {
+    "type": 3,
+    "invocationId": "0",
+    "result": {
+      "SessionInfo": {
+        "Key": 9165,
+        "Name": "Race",
+        "Type": "Race",
+        "StartDate": "2023-09-17T12:00:00Z",
+        "EndDate": "2023-09-17T14:00:00Z",
+        "GmtOffset": "08:00:00",
+        "Meeting": {
+          "Key": 1219,
+          "Location": "Marina Bay",
+          "Country": {"Name": "Singapore", "Code": "SGP"},
+          "Circuit": {"ShortName": "Singapore"}
+        }
+      },
+      "DriverList": {
+        "1": {
+          "RacingNumber": "1",
+          "BroadcastName": "M VERSTAPPEN",
+          "FullName": "Max VERSTAPPEN",
+          "FirstName": "Max",
+          "LastName": "Verstappen",
+          "Tla": "VER",
+          "TeamName": "Red Bull Racing",
+          "TeamColour": "3671C6"
+        }
+      },
+      "TimingData": {
+        "Lines": {
+          "1": {
+            "Position": "1",
+            "GapToLeader": "",
+            "IntervalToPositionAhead": {"Value": ""},
+            "LastLapTime": {"Value": "1:36.575", "Lap": 61},
+            "NumberOfLaps": 61,
+            "InPit": false
+          }
+        }
+      },
+      "TimingAppData": {
+        "Lines": {
+          "1": {
+            "Stints": {
+              "0": {"Compound": "HARD", "TotalLaps": 20, "StartLaps": 0, "New": "true"},
+              "1": {"Compound": "MEDIUM", "TotalLaps": 41, "StartLaps": 20, "New": "false"}
+            }
+          }
+        }
+      },
+      "RaceControlMessages": {
+        "Messages": {
+          "1": {
+            "Utc": "2023-09-17T12:36:41Z",
+            "Category": "SafetyCar",
+            "Message": "SAFETY CAR DEPLOYED",
+            "Flag": "",
+            "Scope": "Track",
+            "Sector": null,
+            "RacingNumber": "",
+            "Lap": 20
+          },
+          "_kf": true
+        }
+      },
+      "WeatherData": {
+        "AirTemp": "30.0",
+        "TrackTemp": "38.3",
+        "Humidity": "68.0",
+        "Pressure": "1007.9",
+        "Rainfall": "0",
+        "WindDirection": "106",
+        "WindSpeed": "0.8"
+      },
+      "TrackStatus": {"Status": "1", "Message": "AllClear"}
+    }
+  },
+  "timing_delta": {
+    "type": 1,
+    "target": "feed",
+    "arguments": [
+      "TimingData",
+      {
+        "Lines": {
+          "1": {
+            "Position": "2",
+            "GapToLeader": "+1.204",
+            "IntervalToPositionAhead": {"Value": "+0.842", "_kf": true}
+          }
+        },
+        "_kf": true
+      },
+      "2023-09-17T13:10:01.000Z"
+    ]
+  },
+  "track_delta": {
+    "type": 1,
+    "target": "feed",
+    "arguments": ["TrackStatus", {"Status": "2", "Message": "Yellow"}, "2023-09-17T13:17:10Z"]
+  },
+  "car_data_z": "HYoxDoJQFATvsvXD7HsfBbYl3kAajQUxJJqYXyDdD3cHnGKKyRRc8zJ/ph/0KBiWF4RgpIpd5c3Nk5yin5wHdxj6cd7nAj/Uv8ecp+8/EHIP0hBQtI0hQa2hhrqL4Qxx3XmuGw==",
+  "position_z": "FYqxCsIwFEX/5c6pvJeotW93VjCDVhyCdAjSVJrnFPLvNnc4cA634LrkqHFJkGeBj/OUNcxfCCxZ19HQce/ZCZMQ7yy1jTA4J13jlCEF3HDToL9NcUl+De/PdrlD2Lr9weABOfangQzG1mqtr/oH"
+}

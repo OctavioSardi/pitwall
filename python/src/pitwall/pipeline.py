@@ -13,15 +13,16 @@ from pitwall.ingest.jolpica import JolpicaClient
 from pitwall.ingest.openf1 import (
     OpenF1Client,
     parse_drivers,
+    parse_intervals,
     parse_laps,
+    parse_meetings,
     parse_pits,
     parse_positions,
     parse_sessions,
     parse_stints,
 )
-from pitwall.live.bus import KafkaBus
-from pitwall.live.messages import read_replay
-from pitwall.paths import find_repo_root, replay_path
+from pitwall.ingest.season import load_jolpica_season_fixture, load_openf1_season_fixture
+from pitwall.paths import find_repo_root
 from pitwall.rate_limit import RateLimiter
 from pitwall.util import parse_datetime
 
@@ -38,6 +39,8 @@ BATCH_TABLES = (
     "openf1_pits",
     "openf1_positions",
     "openf1_intervals",
+    "openf1_meetings",
+    "car_telemetry",
 )
 
 
@@ -128,6 +131,9 @@ def seed(settings: Settings) -> int:
 
 def ingest_jolpica(settings: Settings, season: int, source: str) -> int:
     if source == "fixture":
+        bundled = load_jolpica_season_fixture(season)
+        if bundled is not None:
+            return _load(settings, bundled, "ingest_jolpica_fixture")
         tables = load_tables(find_repo_root())
         keep = {
             "seasons": tables["seasons"],
@@ -154,28 +160,76 @@ def ingest_jolpica(settings: Settings, season: int, source: str) -> int:
     return _load(settings, tables, "ingest_jolpica")
 
 
-def ingest_openf1(settings: Settings, session_key: int, source: str) -> int:
+def ingest_openf1(
+    settings: Settings,
+    session_key: int | None,
+    source: str,
+    *,
+    year: int | None = None,
+    with_traces: bool = False,
+) -> int:
     if source == "fixture":
-        tables = load_tables(find_repo_root())
-        selected = {
-            name: [row for row in rows if int(row.get("session_key", session_key)) == session_key]
-            for name, rows in tables.items()
-            if name.startswith("openf1_")
-        }
-        return _load(settings, selected, "ingest_openf1_fixture")
+        tables: dict[str, list[dict[str, Any]]] = {}
+        if year is not None:
+            bundled = load_openf1_season_fixture(year)
+            if bundled:
+                tables.update(bundled)
+        if session_key is not None:
+            loaded = load_tables(find_repo_root())
+            for name, rows in loaded.items():
+                if not name.startswith("openf1_") or name == "openf1_meetings":
+                    continue
+                selected = [row for row in rows if int(row.get("session_key", session_key)) == session_key]
+                tables.setdefault(name, []).extend(selected)
+        if year is None and session_key is None:
+            return ingest_openf1(settings, None, source, year=settings.season, with_traces=with_traces)
+        return _load(settings, tables, "ingest_openf1_fixture")
 
     limiter = RateLimiter(settings.openf1_max_per_second, settings.openf1_max_per_minute)
     with OpenF1Client(settings.openf1_base_url, limiter, token=settings.openf1_token) as client:
-        bundle = client.session_bundle(session_key)
-    tables = {
-        "openf1_sessions": parse_sessions(bundle["sessions"]),
-        "openf1_drivers": parse_drivers(bundle["drivers"]),
-        "openf1_laps": parse_laps(bundle["laps"]),
-        "openf1_stints": parse_stints(bundle["stints"]),
-        "openf1_pits": parse_pits(bundle["pits"]),
-        "openf1_positions": parse_positions(bundle["positions"]),
-    }
+        if year is not None and session_key is None:
+            tables = _openf1_year(client, year, with_traces=with_traces)
+        else:
+            key = session_key if session_key is not None else 0
+            bundle = client.session_bundle(key)
+            tables = {
+                "openf1_sessions": parse_sessions(bundle["sessions"]),
+                "openf1_drivers": parse_drivers(bundle["drivers"]),
+                "openf1_laps": parse_laps(bundle["laps"]),
+                "openf1_stints": parse_stints(bundle["stints"]),
+                "openf1_pits": parse_pits(bundle["pits"]),
+                "openf1_positions": parse_positions(bundle["positions"]),
+            }
     return _load(settings, tables, "ingest_openf1")
+
+
+def _openf1_year(client: OpenF1Client, year: int, *, with_traces: bool) -> dict[str, list[dict[str, Any]]]:
+    meetings = parse_meetings(client.meetings(year))
+    sessions = parse_sessions(client.sessions_for_year(year))
+    tables: dict[str, list[dict[str, Any]]] = {
+        "openf1_meetings": meetings,
+        "openf1_sessions": sessions,
+        "openf1_drivers": [],
+        "openf1_laps": [],
+        "openf1_stints": [],
+        "openf1_pits": [],
+        "openf1_positions": [],
+        "openf1_intervals": [],
+    }
+    for session in sessions:
+        details = client.session_details(int(session["session_key"]), with_traces=with_traces)
+        tables["openf1_drivers"].extend(parse_drivers(details["drivers"]))
+        tables["openf1_laps"].extend(parse_laps(details["laps"]))
+        tables["openf1_stints"].extend(parse_stints(details["stints"]))
+        tables["openf1_pits"].extend(parse_pits(details["pits"]))
+        if with_traces:
+            tables["openf1_positions"].extend(parse_positions(details.get("positions") or []))
+            tables["openf1_intervals"].extend(parse_intervals(details.get("intervals") or []))
+    return tables
+
+
+def ingest_telemetry(settings: Settings, rows: list[dict[str, Any]]) -> int:
+    return _load(settings, {"car_telemetry": rows}, "ingest_telemetry")
 
 
 def live_rows(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -197,24 +251,23 @@ def live_rows(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def replay(settings: Settings, *, direct: bool = False, pace_seconds: float = 0) -> int:
-    messages = read_replay(replay_path(find_repo_root()))
+def replay(settings: Settings, *, direct: bool = False, pace_seconds: float = 0, speed: float = 0) -> int:
+    """One-shot replay.
+
+    The default path publishes to the per-stream topics and lets the committed
+    consumer group `pitwall-live` write ClickHouse. A second run does not
+    re-read offsets that were already committed; it only consumes messages
+    published by this invocation. `--direct` still skips Redpanda.
+    """
+    from pitwall.live.consumer import consume as consume_live
+    from pitwall.live.consumer import write_batch
+    from pitwall.live.producer import produce_replay, replay_messages, stamp_generation
+
     if direct:
-        client = ch.connect(settings)
-        return ch.insert_rows(client, "live_messages", live_rows(messages))
-
-    import time
-
-    bus = KafkaBus(settings.redpanda_brokers)
-    if pace_seconds > 0:
-        for message in messages:
-            bus.publish(settings.live_topic, [message])
-            time.sleep(pace_seconds)
-    else:
-        bus.publish(settings.live_topic, messages)
-    consumed = bus.consume(settings.live_topic, expected=len(messages), timeout=90)
-    client = ch.connect(settings)
-    return ch.insert_rows(client, "live_messages", live_rows(consumed))
+        messages = stamp_generation(replay_messages(), mode="replay", generation=1)
+        return write_batch(settings, messages)
+    produce_replay(settings, speed=speed, pace_seconds=pace_seconds)
+    return consume_live(settings, until_idle=3)
 
 
 def quality_errors(settings: Settings) -> list[str]:
@@ -263,7 +316,14 @@ def _count_runs(settings: Settings) -> int:
 def dump_counts(settings: Settings) -> dict[str, int]:
     client = ch.connect(settings)
     counts = {}
-    for table in (*BATCH_TABLES, "live_messages"):
+    for table in (
+        *BATCH_TABLES,
+        "live_messages",
+        "live_race_control",
+        "live_weather",
+        "live_feed",
+        "live_timing_state",
+    ):
         counts[table] = ch.count_final(client, table)
     return counts
 

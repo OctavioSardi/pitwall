@@ -19,6 +19,12 @@ dbt:
 replay:
 	cd python && uv run pitwall live replay
 
+live:
+	docker compose --profile live up -d --build live-consumer live-replay
+
+signalr:
+	docker compose --profile signalr up -d --build live-consumer live-signalr
+
 check:
 	cd python && uv run pitwall check
 

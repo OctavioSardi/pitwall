@@ -7,11 +7,18 @@ import {
   PitsResponse,
   RacesResponse,
   ResultsResponse,
+  RaceControlResponse,
+  SeasonsResponse,
+  SessionListResponse,
   SessionResponse,
   SessionStateResponse,
+  SnapshotResponse,
   StandingsResponse,
   StintsResponse,
+  StrategyResponse,
+  TelemetryResponse,
   TimingResponse,
+  WeatherResponse,
 } from "@pitwall/contracts";
 import { NotFoundError, type PitwallStore } from "@pitwall/data";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -61,6 +68,13 @@ export function buildApp(store: PitwallStore): FastifyInstance {
     return ResultsResponse.parse(await store.results(params.season, params.round));
   });
 
+  app.get("/v1/seasons", async () => SeasonsResponse.parse(await store.seasons()));
+
+  app.get("/v1/sessions", async (request) => {
+    const query = SeasonQuery.parse(request.query);
+    return SessionListResponse.parse(await store.sessions(query.season));
+  });
+
   app.get("/v1/sessions/current", async () => SessionStateResponse.parse(await store.currentSession()));
 
   app.get("/v1/sessions/:sessionKey", async (request) => {
@@ -91,6 +105,80 @@ export function buildApp(store: PitwallStore): FastifyInstance {
     return StintsResponse.parse(await store.stints(params.sessionKey, query.driverNumber));
   });
 
+  app.get("/v1/sessions/:sessionKey/race-control", async (request) => {
+    const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
+    return RaceControlResponse.parse(await store.raceControl(params.sessionKey));
+  });
+
+  app.get("/v1/sessions/:sessionKey/weather", async (request) => {
+    const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
+    return WeatherResponse.parse(await store.weather(params.sessionKey));
+  });
+
+  app.get("/v1/sessions/:sessionKey/strategy", async (request) => {
+    const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
+    const query = DriverQuery.parse(request.query);
+    return StrategyResponse.parse(await store.strategy(params.sessionKey, query.driverNumber));
+  });
+
+  app.get("/v1/sessions/:sessionKey/telemetry", async (request) => {
+    const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
+    const query = z
+      .object({
+        driverNumber: z.coerce.number().int().optional(),
+        compareTo: z.coerce.number().int().optional(),
+      })
+      .parse(request.query);
+    return TelemetryResponse.parse(await store.telemetry(params.sessionKey, query.driverNumber, query.compareTo));
+  });
+
+  app.get("/v1/sessions/:sessionKey/snapshot", async (request) => {
+    const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
+    return SnapshotResponse.parse(await store.snapshot(params.sessionKey));
+  });
+
+  app.get("/v1/sessions/:sessionKey/stream", async (request, reply) => {
+    const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
+    const once = z.object({ once: z.coerce.number().int().optional() }).parse(request.query).once === 1;
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    raw.write("retry: 3000\n\n");
+    let previous = "";
+    const send = async () => {
+      const snapshot = await store.snapshot(params.sessionKey);
+      const body = JSON.stringify(SnapshotResponse.parse(snapshot));
+      if (body !== previous) {
+        raw.write(`event: snapshot\ndata: ${body}\n\n`);
+        previous = body;
+      } else {
+        raw.write(": keepalive\n\n");
+      }
+    };
+    try {
+      await send();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "stream failed";
+      raw.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`);
+    }
+    if (once) {
+      raw.end();
+      return;
+    }
+    const timer = setInterval(() => {
+      void send().catch(() => undefined);
+    }, 1000);
+    request.raw.on("close", () => {
+      clearInterval(timer);
+      if (!raw.writableEnded) raw.end();
+    });
+  });
+
   app.get("/v1/sessions/:sessionKey/compare", async (request) => {
     const params = z.object({ sessionKey: z.coerce.number().int() }).parse(request.params);
     const query = CompareQuery.parse(request.query);
@@ -98,6 +186,14 @@ export function buildApp(store: PitwallStore): FastifyInstance {
   });
 
   app.post("/v1/internal/mcp-usage", async (request, reply) => {
+    const expected = process.env.PITWALL_INTERNAL_TOKEN;
+    if (expected) {
+      const header = request.headers["x-pitwall-token"];
+      const presented = Array.isArray(header) ? header[0] : header;
+      if (presented !== expected) {
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+    }
     const body = z
       .object({
         toolName: z.string(),

@@ -6,9 +6,10 @@ import pyarrow.parquet as pq
 from pitwall.corpus import load_tables
 from pitwall.ingest.jolpica import JolpicaClient, parse_results, parse_seasons
 from pitwall.ingest.telemetry import (
-    FastF1NotInThisPhase,
+    downsample_telemetry,
     extract_with_fastf1,
     load_telemetry_parquet,
+    reference_trace,
 )
 from pitwall.live.messages import messages_from_rows, normalize_live_payload, read_replay
 from pitwall.live.mqtt import LIVE_TOPICS, MissingTokenError, OpenF1MqttFeed
@@ -164,15 +165,76 @@ def test_mqtt_requires_a_token_and_advertises_topics() -> None:
     assert "v1/position" in LIVE_TOPICS
 
 
-def test_telemetry_schema_sample_and_fastf1_gate() -> None:
+def test_telemetry_schema_sample_and_downsampled_golden() -> None:
     rows = load_telemetry_parquet(golden_dir() / "telemetry_schema_sample.parquet")
     assert rows[0]["session_key"] == 0
-    try:
-        extract_with_fastf1(2023, "Singapore", "Race")
-    except FastF1NotInThisPhase:
-        pass
-    else:
-        raise AssertionError("expected FastF1NotInThisPhase")
+    assert "distance" in rows[0]
+    golden = load_telemetry_parquet(golden_dir() / "telemetry_downsampled.parquet")
+    assert golden == downsample_telemetry(reference_trace(), every=2)
+    assert golden[0]["driver_number"] == 1
+    assert golden[0]["speed"] == 280
+
+
+def test_extract_with_fastf1_uses_cache_and_downsamples(monkeypatch, tmp_path) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeTelemetry:
+        def __init__(self, driver: str) -> None:
+            self.driver = driver
+
+        def to_dict(self, orient: str = "records") -> list[dict[str, object]]:
+            return [
+                {
+                    "Date": f"2023-09-17T12:10:0{index}Z",
+                    "Distance": index * 10,
+                    "Speed": 300 + index,
+                    "Throttle": 80,
+                    "Brake": index == 2,
+                    "nGear": 7,
+                    "RPM": 11000,
+                    "DRS": 0,
+                    "X": 1,
+                    "Y": 2,
+                }
+                for index in range(3)
+            ]
+
+    class FakeLaps:
+        def pick_drivers(self, driver: str):
+            self.driver = driver
+            return self
+
+        def get_telemetry(self) -> FakeTelemetry:
+            return FakeTelemetry(self.driver)
+
+    class FakeSession:
+        drivers = ["1"]
+        laps = FakeLaps()
+
+        def load(self, **kwargs: object) -> None:
+            captured["load"] = kwargs
+
+    class FakeCache:
+        @staticmethod
+        def enable_cache(path: str) -> None:
+            captured["cache"] = path
+
+    class FakeFastF1:
+        Cache = FakeCache
+
+        @staticmethod
+        def get_session(year: int, event: str, session_name: str) -> FakeSession:
+            captured["session"] = (year, event, session_name)
+            return FakeSession()
+
+    monkeypatch.setitem(__import__("sys").modules, "fastf1", FakeFastF1())
+    rows = extract_with_fastf1(2023, "Singapore", "R", cache_dir=tmp_path, session_key=9165, every=2)
+    assert captured["cache"] == str(tmp_path)
+    assert captured["load"] == {"telemetry": True, "weather": False, "messages": False}
+    assert rows[0]["speed"] == 300
+    assert rows[0]["brake"] == 0
+    assert rows[-1]["brake"] == 1
+    assert len(rows) == 2
 
 
 def test_memory_bus_replay_is_idempotent_by_message_id() -> None:

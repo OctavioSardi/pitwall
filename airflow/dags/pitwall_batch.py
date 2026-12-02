@@ -24,14 +24,14 @@ with DAG(
     ingest_jolpica = BashOperator(
         task_id="ingest_jolpica",
         bash_command=(
-            "pitwall ingest jolpica --season ${PITWALL_SEASON:-2024} "
+            "pitwall ingest jolpica --season ${PITWALL_SEASON:-2026} "
             "--source ${PITWALL_INGEST_SOURCE:-fixture}"
         ),
     )
     ingest_openf1 = BashOperator(
         task_id="ingest_openf1",
         bash_command=(
-            "pitwall ingest openf1 --session-key ${PITWALL_SESSION_KEY:-9165} "
+            "pitwall ingest openf1 --year ${PITWALL_SEASON:-2026} "
             "--source ${PITWALL_INGEST_SOURCE:-fixture}"
         ),
     )

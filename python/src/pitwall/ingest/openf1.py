@@ -57,6 +57,47 @@ class OpenF1Client:
             "positions": self.get("position", params),
         }
 
+    def meetings(self, year: int) -> list[Json]:
+        return self.get("meetings", {"year": year})
+
+    def sessions_for_year(self, year: int) -> list[Json]:
+        return self.get("sessions", {"year": year})
+
+    def session_details(self, session_key: int, *, with_traces: bool = False) -> dict[str, list[Json]]:
+        params = {"session_key": session_key}
+        bundle = {
+            "drivers": self.get("drivers", params),
+            "laps": self.get("laps", params),
+            "stints": self.get("stints", params),
+            "pits": self.get("pit", params),
+        }
+        if with_traces:
+            bundle["positions"] = self.get("position", params)
+            bundle["intervals"] = self.get("intervals", params)
+        return bundle
+
+
+def parse_meetings(rows: list[Json]) -> list[dict[str, Any]]:
+    parsed = []
+    for row in rows:
+        parsed.append(
+            {
+                "meeting_key": int(row["meeting_key"]),
+                "year": int(row["year"]),
+                "meeting_name": row.get("meeting_name") or "",
+                "meeting_official_name": row.get("meeting_official_name") or "",
+                "location": row.get("location") or "",
+                "country_name": row.get("country_name") or "",
+                "country_code": row.get("country_code") or "",
+                "circuit_short_name": row.get("circuit_short_name") or "",
+                "date_start": parse_datetime(row.get("date_start")),
+                "date_end": parse_datetime(row.get("date_end")),
+                "gmt_offset": row.get("gmt_offset") or "",
+                "is_cancelled": bool(row.get("is_cancelled") or False),
+            }
+        )
+    return parsed
+
 
 def parse_sessions(rows: list[Json]) -> list[dict[str, Any]]:
     parsed = []

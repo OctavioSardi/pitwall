@@ -5,7 +5,16 @@ import type {
   LapAnalysisResponse,
   LapDriver,
   PitsResponse,
+  RaceControlMessage,
+  RaceControlResponse,
   RacesResponse,
+  SeasonsResponse,
+  SessionListResponse,
+  SnapshotResponse,
+  StrategyResponse,
+  TelemetryResponse,
+  WeatherResponse,
+  WeatherSample,
   ResultsResponse,
   SessionResponse,
   SessionStateResponse,
@@ -14,6 +23,7 @@ import type {
   TimingResponse,
 } from "@pitwall/contracts";
 import { NotFoundError } from "./errors.js";
+import { latestWeather, trackBanner } from "./live.js";
 import type { PitwallStore } from "./types.js";
 
 export interface ClickHouseConfig {
@@ -89,19 +99,28 @@ export class ClickHouseStore implements PitwallStore {
   }
 
   async constructors(season: number): Promise<ConstructorStandingsResponse> {
-    const rows = await this.query<Record<string, unknown>>(
+    const fromMart = await this.tryQuery<Record<string, unknown>>(
       `SELECT season, round, position, points, wins, constructor_id, constructor_name, nationality
-       FROM constructor_standings FINAL
+       FROM mart_constructor_championship
        WHERE season = {season:UInt16}
-         AND round = (SELECT max(round) FROM constructor_standings FINAL WHERE season = {season:UInt16})
        ORDER BY position`,
       { season },
     );
+    const rows =
+      fromMart ??
+      (await this.query<Record<string, unknown>>(
+        `SELECT season, round, position, points, wins, constructor_id, constructor_name, nationality
+         FROM constructor_standings FINAL
+         WHERE season = {season:UInt16}
+           AND round = (SELECT max(round) FROM constructor_standings FINAL WHERE season = {season:UInt16})
+         ORDER BY position`,
+        { season },
+      ));
     if (!rows.length) throw new NotFoundError(`No constructor standings for ${season}`);
     return {
       season,
       round: num(rows[0]?.round),
-      dataset: "raw",
+      dataset: fromMart ? "mart" : "raw",
       standings: rows.map((row) => ({
         position: numOrNull(row.position),
         points: num(row.points),
@@ -140,14 +159,24 @@ export class ClickHouseStore implements PitwallStore {
   }
 
   async results(season: number, round: number): Promise<ResultsResponse> {
-    const rows = await this.query<Record<string, unknown>>(
+    const fromMart = await this.tryQuery<Record<string, unknown>>(
       `SELECT position, position_text, points, driver_id, driver_code, driver_number, given_name,
               family_name, constructor_id, constructor_name, grid, laps, status, time_millis
-       FROM race_results FINAL
+       FROM mart_race_results
        WHERE season = {season:UInt16} AND round = {round:UInt8}
        ORDER BY position`,
       { season, round },
     );
+    const rows =
+      fromMart ??
+      (await this.query<Record<string, unknown>>(
+        `SELECT position, position_text, points, driver_id, driver_code, driver_number, given_name,
+                family_name, constructor_id, constructor_name, grid, laps, status, time_millis
+         FROM race_results FINAL
+         WHERE season = {season:UInt16} AND round = {round:UInt8}
+         ORDER BY position`,
+        { season, round },
+      ));
     if (!rows.length) throw new NotFoundError(`No results for ${season} round ${round}`);
     const race = await this.query<Record<string, unknown>>(
       `SELECT race_name, toString(date) AS date FROM races FINAL
@@ -231,6 +260,8 @@ export class ClickHouseStore implements PitwallStore {
     const compounds = await this.currentCompounds(sessionKey);
     const stops = await this.pitCounts(sessionKey);
     const laps = await this.lapIndex(sessionKey);
+    const lastLaps = await this.lastLaps(sessionKey);
+    const stintLaps = await this.stintLaps(sessionKey);
     const rows = [...latestPos.entries()]
       .map(([driverNumber, position]) => {
         const driver = drivers.get(driverNumber);
@@ -247,6 +278,8 @@ export class ClickHouseStore implements PitwallStore {
           compound: compounds.get(driverNumber) ?? null,
           pitStops: stops.get(driverNumber) ?? 0,
           bestLap: laps.get(driverNumber)?.bestLap ?? null,
+          lastLap: lastLaps.get(driverNumber) ?? null,
+          stintLap: stintLaps.get(driverNumber) ?? null,
           dateMs: num(position.date_ms),
         };
       })
@@ -259,6 +292,7 @@ export class ClickHouseStore implements PitwallStore {
       location: session.location,
       circuit: session.circuit,
       source: live ? "live" : "historical",
+      mode: await this.feedMode(sessionKey, live),
       dataset: this.source,
       asOf: asOf ? new Date(asOf).toISOString().replace(".000Z", "Z") : null,
       rows: rows.map(({ dateMs: _dateMs, ...row }) => row),
@@ -275,13 +309,22 @@ export class ClickHouseStore implements PitwallStore {
 
   async pits(sessionKey: number, driverNumber?: number): Promise<PitsResponse> {
     const drivers = await this.drivers(sessionKey);
-    const rows = await this.query<Record<string, unknown>>(
+    const fromMart = await this.tryQuery<Record<string, unknown>>(
       `SELECT driver_number, lap_number, lane_duration, stop_duration, toString(date) AS date
-       FROM openf1_pits FINAL
+       FROM mart_pit_stops
        WHERE session_key = {sessionKey:UInt32}
        ORDER BY date`,
       { sessionKey },
     );
+    const rows =
+      fromMart ??
+      (await this.query<Record<string, unknown>>(
+        `SELECT driver_number, lap_number, lane_duration, stop_duration, toString(date) AS date
+         FROM openf1_pits FINAL
+         WHERE session_key = {sessionKey:UInt32}
+         ORDER BY date`,
+        { sessionKey },
+      ));
     const stops = rows
       .filter((row) => driverNumber === undefined || num(row.driver_number) === driverNumber)
       .map((row) => ({
@@ -364,6 +407,7 @@ export class ClickHouseStore implements PitwallStore {
     return {
       ...session,
       source: timing.source,
+      mode: timing.mode,
       leader: leader
         ? {
             driverNumber: leader.driverNumber,
@@ -373,6 +417,161 @@ export class ClickHouseStore implements PitwallStore {
           }
         : null,
     };
+  }
+
+  async seasons(): Promise<SeasonsResponse> {
+    const rows = await this.query<{ season: number }>(
+      `SELECT DISTINCT season FROM (
+         SELECT season FROM races FINAL
+         UNION ALL
+         SELECT year AS season FROM openf1_sessions FINAL
+       )
+       ORDER BY season DESC`,
+    );
+    const seasons = rows.map((row) => num(row.season)).filter((season) => season > 0);
+    const currentSeason = Number(process.env.PITWALL_SEASON ?? 2026);
+    if (!seasons.includes(currentSeason)) seasons.unshift(currentSeason);
+    return { currentSeason, seasons };
+  }
+
+  async sessions(season: number): Promise<SessionListResponse> {
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT session_key, meeting_key, year, session_name, session_type, location, country_name,
+              circuit_short_name, toString(date_start) AS date_start, toString(date_end) AS date_end
+       FROM openf1_sessions FINAL
+       WHERE year = {season:UInt16}
+       ORDER BY date_start, session_key`,
+      { season },
+    );
+    return {
+      season,
+      sessions: rows.map((row) => ({
+        sessionKey: num(row.session_key),
+        meetingKey: num(row.meeting_key),
+        year: num(row.year),
+        name: String(row.session_name),
+        type: String(row.session_type),
+        location: String(row.location),
+        country: String(row.country_name),
+        circuit: String(row.circuit_short_name),
+        dateStart: textOrNull(row.date_start),
+        dateEnd: textOrNull(row.date_end),
+      })),
+    };
+  }
+
+  async raceControl(sessionKey: number): Promise<RaceControlResponse> {
+    await this.loadSession(sessionKey);
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT toString(date) AS date, driver_number, lap_number, category, flag, scope, sector, message
+       FROM live_race_control FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       ORDER BY date`,
+      { sessionKey },
+    );
+    const messages: RaceControlMessage[] = rows.map((row) => ({
+      date: textOrNull(row.date),
+      driverNumber: numOrNull(row.driver_number),
+      lapNumber: numOrNull(row.lap_number),
+      category: String(row.category ?? ""),
+      flag: textOrNull(row.flag),
+      scope: textOrNull(row.scope),
+      sector: numOrNull(row.sector),
+      message: String(row.message ?? ""),
+    }));
+    return { sessionKey, ...trackBanner(messages), messages };
+  }
+
+  async weather(sessionKey: number): Promise<WeatherResponse> {
+    await this.loadSession(sessionKey);
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT toString(date) AS date, air_temperature, track_temperature, humidity, pressure,
+              rainfall, wind_direction, wind_speed
+       FROM live_weather FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       ORDER BY date`,
+      { sessionKey },
+    );
+    const samples: WeatherSample[] = rows.map((row) => ({
+      date: textOrNull(row.date),
+      airTemperature: numOrNull(row.air_temperature),
+      trackTemperature: numOrNull(row.track_temperature),
+      humidity: numOrNull(row.humidity),
+      pressure: numOrNull(row.pressure),
+      rainfall: numOrNull(row.rainfall),
+      windDirection: numOrNull(row.wind_direction),
+      windSpeed: numOrNull(row.wind_speed),
+    }));
+    return { sessionKey, samples, latest: latestWeather(samples) };
+  }
+
+  async strategy(sessionKey: number, driverNumber?: number): Promise<StrategyResponse> {
+    const [stints, laps, timing] = await Promise.all([
+      this.stints(sessionKey, driverNumber),
+      this.laps(sessionKey),
+      this.timing(sessionKey),
+    ]);
+    const colours = new Map(timing.rows.map((row) => [row.driverNumber, row.teamColour]));
+    const grouped = new Map<number, StrategyResponse["drivers"][number]>();
+    for (const lap of laps.drivers) {
+      if (driverNumber !== undefined && lap.driverNumber !== driverNumber) continue;
+      grouped.set(lap.driverNumber, {
+        driverNumber: lap.driverNumber,
+        acronym: lap.acronym,
+        fullName: lap.fullName,
+        teamName: lap.teamName,
+        teamColour: colours.get(lap.driverNumber) ?? "",
+        pitStops: lap.pitStops,
+        stints: [],
+      });
+    }
+    for (const stint of stints.stints) {
+      const driver = grouped.get(stint.driverNumber);
+      if (!driver) continue;
+      driver.stints.push({ ...stint, stintLaps: stint.lapEnd - stint.lapStart + 1 });
+    }
+    return { sessionKey, drivers: [...grouped.values()] };
+  }
+
+  async telemetry(sessionKey: number, driverNumber?: number, compareTo?: number): Promise<TelemetryResponse> {
+    const timing = await this.timing(sessionKey);
+    const wanted = [driverNumber, compareTo].filter((value): value is number => value !== undefined);
+    const numbers = wanted.length ? wanted : timing.rows.slice(0, 2).map((row) => row.driverNumber);
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT driver_number, distance, speed, throttle, brake, n_gear, rpm, drs
+       FROM car_telemetry FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       ORDER BY driver_number, date`,
+      { sessionKey },
+    );
+    return {
+      sessionKey,
+      drivers: numbers.map((number) => ({
+        driverNumber: number,
+        acronym: timing.rows.find((row) => row.driverNumber === number)?.acronym ?? "",
+        teamColour: timing.rows.find((row) => row.driverNumber === number)?.teamColour ?? "",
+        samples: rows
+          .filter((row) => num(row.driver_number) === number)
+          .map((row) => ({
+            distance: numOrNull(row.distance),
+            speed: numOrNull(row.speed),
+            throttle: numOrNull(row.throttle),
+            brake: numOrNull(row.brake),
+            gear: numOrNull(row.n_gear),
+            rpm: numOrNull(row.rpm),
+            drs: numOrNull(row.drs),
+          })),
+      })),
+    };
+  }
+
+  async snapshot(sessionKey: number): Promise<SnapshotResponse> {
+    const [timing, raceControl, weather] = await Promise.all([
+      this.timing(sessionKey),
+      this.raceControl(sessionKey),
+      this.weather(sessionKey),
+    ]);
+    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather };
   }
 
   private async drivers(sessionKey: number) {
@@ -402,6 +601,40 @@ export class ClickHouseStore implements PitwallStore {
       { sessionKey },
     );
     return new Map(rows.map((row) => [num(row.driver_number), num(row.stops)]));
+  }
+
+  private async feedMode(sessionKey: number, live: boolean): Promise<"LIVE" | "REPLAY" | "HISTORICAL"> {
+    const rows = await this.tryQuery<{ mode: string }>(
+      `SELECT mode FROM live_feed FINAL WHERE session_key = {sessionKey:UInt32}`,
+      { sessionKey },
+    );
+    const mode = rows?.[0]?.mode;
+    if (mode === "replay") return "REPLAY";
+    if (mode === "signalr" || mode === "poll" || mode === "mqtt") return "LIVE";
+    return live ? "LIVE" : "HISTORICAL";
+  }
+
+  private async lastLaps(sessionKey: number) {
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT driver_number, argMax(lap_duration, lap_number) AS last_lap
+       FROM openf1_laps FINAL
+       WHERE session_key = {sessionKey:UInt32} AND lap_duration IS NOT NULL
+       GROUP BY driver_number`,
+      { sessionKey },
+    );
+    return new Map(rows.map((row) => [num(row.driver_number), roundOrNull(row.last_lap)]));
+  }
+
+  private async stintLaps(sessionKey: number) {
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT driver_number,
+              argMax(lap_end, stint_number) - argMax(lap_start, stint_number) + 1 AS stint_laps
+       FROM openf1_stints FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       GROUP BY driver_number`,
+      { sessionKey },
+    );
+    return new Map(rows.map((row) => [num(row.driver_number), num(row.stint_laps)]));
   }
 
   private async lapIndex(sessionKey: number) {

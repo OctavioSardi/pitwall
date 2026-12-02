@@ -1441,6 +1441,7 @@
         "location": "Marina Bay",
         "circuit": "Singapore",
         "source": "historical",
+        "mode": "HISTORICAL",
         "dataset": "fixture",
         "asOf": "2023-09-17T13:51:02.725000Z",
         "rows": [
@@ -1455,7 +1456,9 @@
             "interval": "0.0",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 97.666
+            "bestLap": 97.666,
+            "lastLap": 99.958,
+            "stintLap": 42
           },
           {
             "position": 2,
@@ -1468,7 +1471,9 @@
             "interval": "0.812",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 98.046
+            "bestLap": 98.046,
+            "lastLap": 99.677,
+            "stintLap": 42
           },
           {
             "position": 3,
@@ -1481,7 +1486,9 @@
             "interval": "0.457",
             "compound": "MEDIUM",
             "pitStops": 2,
-            "bestLap": 95.867
+            "bestLap": 95.867,
+            "lastLap": 99.347,
+            "stintLap": 18
           },
           {
             "position": 4,
@@ -1494,7 +1501,9 @@
             "interval": "19.908",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 98.275
+            "bestLap": 98.275,
+            "lastLap": 100.946,
+            "stintLap": 42
           },
           {
             "position": 5,
@@ -1507,7 +1516,9 @@
             "interval": "0.264",
             "compound": "MEDIUM",
             "pitStops": 1,
-            "bestLap": 96.575
+            "bestLap": 96.575,
+            "lastLap": 98.197,
+            "stintLap": 22
           },
           {
             "position": 6,
@@ -1520,7 +1531,9 @@
             "interval": "17.0",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 98.277
+            "bestLap": 98.277,
+            "lastLap": 102.273,
+            "stintLap": 42
           },
           {
             "position": 7,
@@ -1533,7 +1546,9 @@
             "interval": "3.038",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 98.492
+            "bestLap": 98.492,
+            "lastLap": 101.41,
+            "stintLap": 42
           },
           {
             "position": 8,
@@ -1546,7 +1561,9 @@
             "interval": "13.055",
             "compound": "MEDIUM",
             "pitStops": 1,
-            "bestLap": 97.108
+            "bestLap": 97.108,
+            "lastLap": 98.189,
+            "stintLap": 23
           },
           {
             "position": 9,
@@ -1559,7 +1576,9 @@
             "interval": "11.384",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 99.028
+            "bestLap": 99.028,
+            "lastLap": 102.328,
+            "stintLap": 42
           },
           {
             "position": 10,
@@ -1572,7 +1591,9 @@
             "interval": "6.198",
             "compound": "SOFT",
             "pitStops": 2,
-            "bestLap": 98.107
+            "bestLap": 98.107,
+            "lastLap": 99.418,
+            "stintLap": 19
           },
           {
             "position": 11,
@@ -1585,7 +1606,9 @@
             "interval": null,
             "compound": "MEDIUM",
             "pitStops": 2,
-            "bestLap": 97.342
+            "bestLap": 97.342,
+            "lastLap": 99.891,
+            "stintLap": 19
           },
           {
             "position": 12,
@@ -1598,7 +1621,9 @@
             "interval": "10.232",
             "compound": "MEDIUM",
             "pitStops": 2,
-            "bestLap": 99.316
+            "bestLap": 99.316,
+            "lastLap": 102.246,
+            "stintLap": 42
           },
           {
             "position": 13,
@@ -1611,7 +1636,9 @@
             "interval": "2.552",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 99.923
+            "bestLap": 99.923,
+            "lastLap": 103.728,
+            "stintLap": 42
           },
           {
             "position": 14,
@@ -1624,7 +1651,9 @@
             "interval": "0.688",
             "compound": "MEDIUM",
             "pitStops": 2,
-            "bestLap": 98.531
+            "bestLap": 98.531,
+            "lastLap": 103.955,
+            "stintLap": 19
           },
           {
             "position": 15,
@@ -1637,7 +1666,9 @@
             "interval": "0.714",
             "compound": "SOFT",
             "pitStops": 2,
-            "bestLap": 96.456
+            "bestLap": 96.456,
+            "lastLap": 104.29,
+            "stintLap": 18
           },
           {
             "position": 16,
@@ -1650,7 +1681,9 @@
             "interval": "0.403",
             "compound": "MEDIUM",
             "pitStops": 2,
-            "bestLap": 96.273
+            "bestLap": 96.273,
+            "lastLap": 99.314,
+            "stintLap": 17
           },
           {
             "position": 17,
@@ -1663,7 +1696,9 @@
             "interval": "3.038",
             "compound": "MEDIUM",
             "pitStops": 1,
-            "bestLap": 98.075
+            "bestLap": 98.075,
+            "lastLap": 98.075,
+            "stintLap": 11
           },
           {
             "position": 18,
@@ -1676,7 +1711,9 @@
             "interval": "0.267",
             "compound": "HARD",
             "pitStops": 1,
-            "bestLap": 99.93
+            "bestLap": 99.93,
+            "lastLap": 99.995,
+            "stintLap": 22
           },
           {
             "position": 19,
@@ -1689,7 +1726,9 @@
             "interval": "1.659",
             "compound": "SOFT",
             "pitStops": 0,
-            "bestLap": null
+            "bestLap": null,
+            "lastLap": null,
+            "stintLap": 1
           }
         ]
       },

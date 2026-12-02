@@ -93,6 +93,7 @@ def write_golden(root: Path, tables: dict[str, list[dict[str, Any]]]) -> None:
                 "n_gear": 0,
                 "throttle": 0,
                 "brake": 0,
+                "distance": 0,
                 "drs": 0,
                 "x": 0,
                 "y": 0,

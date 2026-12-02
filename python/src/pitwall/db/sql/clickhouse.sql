@@ -189,3 +189,90 @@ CREATE TABLE IF NOT EXISTS live_messages (
     ingested_at DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(ingested_at)
 ORDER BY (session_key, message_id);
+
+CREATE TABLE IF NOT EXISTS openf1_meetings (
+    meeting_key UInt32,
+    year UInt16,
+    meeting_name String,
+    meeting_official_name String,
+    location String,
+    country_name String,
+    country_code String,
+    circuit_short_name String,
+    date_start DateTime64(3, 'UTC'),
+    date_end Nullable(DateTime64(3, 'UTC')),
+    gmt_offset String,
+    is_cancelled Bool,
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (meeting_key);
+
+CREATE TABLE IF NOT EXISTS live_race_control (
+    message_id String,
+    session_key UInt32,
+    meeting_key UInt32,
+    date DateTime64(3, 'UTC'),
+    driver_number Nullable(UInt16),
+    lap_number Nullable(UInt16),
+    category LowCardinality(String),
+    flag Nullable(String),
+    scope Nullable(String),
+    sector Nullable(Int16),
+    message String,
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key, message_id);
+
+CREATE TABLE IF NOT EXISTS live_weather (
+    message_id String,
+    session_key UInt32,
+    meeting_key UInt32,
+    date DateTime64(3, 'UTC'),
+    air_temperature Nullable(Float32),
+    track_temperature Nullable(Float32),
+    humidity Nullable(Float32),
+    pressure Nullable(Float32),
+    rainfall Nullable(UInt8),
+    wind_direction Nullable(UInt16),
+    wind_speed Nullable(Float32),
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key, date);
+
+CREATE TABLE IF NOT EXISTS live_feed (
+    session_key UInt32,
+    mode LowCardinality(String),
+    generation UInt32,
+    updated_at DateTime64(3, 'UTC'),
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key);
+
+CREATE TABLE IF NOT EXISTS live_timing_state (
+    session_key UInt32,
+    generation UInt32,
+    driver_number UInt16,
+    position Nullable(UInt16),
+    gap_to_leader Nullable(String),
+    interval Nullable(String),
+    date DateTime64(3, 'UTC'),
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key, generation, driver_number);
+
+CREATE TABLE IF NOT EXISTS car_telemetry (
+    session_key UInt32,
+    driver_number UInt16,
+    date DateTime64(3, 'UTC'),
+    distance Nullable(Float32),
+    speed Nullable(Float32),
+    throttle Nullable(Float32),
+    brake Nullable(UInt8),
+    n_gear Nullable(UInt8),
+    rpm Nullable(UInt16),
+    drs Nullable(UInt8),
+    x Nullable(Float64),
+    y Nullable(Float64),
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key, driver_number, date);

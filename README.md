@@ -1,8 +1,8 @@
 # Pitwall
 
-Open-source F1 data platform: historical results back to 1950, a replayable live timing path, a small API and dashboard, and an MCP server agents can call. The evaluation harness checks those tools against frozen race results.
+Open-source F1 data platform for **live races and the current season**. The committed corpus still includes the Phase 1 regression fixtures (1950, 2024, and the 2023 Singapore Grand Prix) so those known results keep passing. New ingestion defaults to 2026. There is no multi-decade historical backfill.
 
-Phase 1 is a working vertical slice, not every season of telemetry. The commands below load a committed fixture corpus (1950 and 2024 calendars, the 1950 British Grand Prix, the 2024 championship and Abu Dhabi Grand Prix, and the 2023 Singapore Grand Prix on OpenF1) and can also call the public APIs.
+Live timing comes from Formula 1's public SignalR hub. That path does not use OpenF1's paid MQTT feed. A recorded replay is the default demo and the path CI verifies. An F1 TV subscription token is optional and only unlocks car telemetry and GPS.
 
 ## Architecture
 
@@ -12,6 +12,7 @@ flowchart LR
     Jolpica[Jolpica-F1]
     OpenF1[OpenF1 REST]
     Replay[Recorded session]
+    SignalR[F1 SignalR Core]
     MQTT[OpenF1 MQTT optional]
   end
 
@@ -22,7 +23,7 @@ flowchart LR
   end
 
   subgraph stream [Live]
-    Producer[Replay or MQTT producer]
+    Producer[Replay, SignalR, or MQTT]
     Redpanda[Redpanda]
     Consumer[Python consumer]
   end
@@ -42,6 +43,7 @@ flowchart LR
   Airflow --> Dbt
   Dbt --> CH
   Replay --> Producer
+  SignalR --> Producer
   MQTT --> Producer
   Producer --> Redpanda --> Consumer --> CH
   CH --> API
@@ -53,7 +55,9 @@ flowchart LR
 
 ClickHouse holds analytical tables: results, standings, laps, stints, pits, positions, intervals, and live messages. Postgres holds pipeline runs, the session catalog, evaluation results, and MCP usage logs. Parquet files under `fixtures/golden/` are frozen parser outputs for regression tests. They are not the warehouse.
 
-The live path is replay-first. `pitwall live replay` publishes the recorded Singapore session to Redpanda and a Python consumer writes `live_messages`. `infra` SQL for a ClickHouse Kafka engine sink is included and applied only with `pitwall db init --kafka-engine`. Run one consumer, not both. OpenF1 MQTT is implemented and stays off until `OPENF1_TOKEN` is set. FastF1 cache extraction is phase 2; the telemetry column contract is already tested against a synthetic schema sample.
+The live bus is one Redpanda topic per stream (`openf1.position`, `openf1.intervals`, `openf1.laps`, `openf1.stints`, `openf1.pit`, `openf1.race_control`, `openf1.weather`, `openf1.telemetry`, and the session, driver, and feed topics). `pitwall live consume` is a long-running process in the consumer group `pitwall-live`. It commits offsets only after the ClickHouse insert, so a restart continues instead of re-reading the topics. Position and interval updates merge into `live_timing_state`, so a newer position does not wipe the last gap.
+
+`pitwall live replay` is the default demo and the CI path. It needs no token. `pitwall live signalr` is the primary live producer. `pitwall live mqtt` remains an optional OpenF1 adapter and refuses to start without `OPENF1_TOKEN`. The optional ClickHouse Kafka engine is still off unless you pass `pitwall db init --kafka-engine`; do not run it beside the Python consumer.
 
 ## Layout
 
@@ -84,6 +88,38 @@ make dbt
 make replay
 make check
 ```
+
+### Live with SignalR
+
+Free topics (timing tower, laps, race control, weather, track status, driver list, team radio) need no account:
+
+```bash
+docker compose --profile signalr up -d --build
+# or, with the stack already up:
+cd python && uv run pitwall live consume
+cd python && uv run pitwall live signalr
+```
+
+`CarData.z` and `Position.z` (speed, throttle, brake, gear, RPM, and GPS) are gated by an F1 TV subscription. Copy the subscription JWT from a browser session where you are already logged into F1 TV — it is the `data.subscriptionToken` inside the `login-session` cookie on formula1.com, or the `access_token` on a `livetiming.formula1.com` request. It expires after a few days. Put it in the environment, never in git:
+
+```bash
+export F1TV_SUBSCRIPTION_TOKEN="paste-the-jwt"
+cd python && uv run pitwall live signalr
+```
+
+Without that variable the producer still runs and simply does not subscribe to the compressed topics.
+
+Replay a recorded race at 1x, 10x, or 60x, with no token:
+
+```bash
+docker compose --profile live up -d --build
+# speed 60 is the compose default; 0 publishes as fast as the bus accepts
+cd python && uv run pitwall live replay --speed 60
+```
+
+The dashboard at http://localhost:3000/live is the race screen: timing tower, track status, race control, weather, stints, and a telemetry comparison. It reads a Server-Sent Events stream and falls back to polling if the stream drops. The badge reads `LIVE`, `REPLAY`, or `HISTORICAL`.
+
+`pitwall live mqtt` is the optional OpenF1 adapter. It does not connect unless `OPENF1_TOKEN` is set, and Pitwall does not require an OpenF1 subscription.
 
 `make seed` loads the frozen captures. `PITWALL_INGEST_SOURCE=api` (or `--source api`) calls Jolpica and OpenF1 instead. OpenF1's free tier is 3 requests/second and 30 requests/minute; the client waits when it would exceed that.
 
@@ -122,7 +158,7 @@ MCP, for any client that speaks stdio:
 }
 ```
 
-Tools: `get_current_session_state`, `get_live_timing`, `get_standings`, `get_constructor_standings`, `get_race_results`, `analyze_laps`, `analyze_pits_and_stints`, `compare_drivers`.
+Tools: `get_current_session_state`, `get_live_timing`, `get_standings`, `get_constructor_standings`, `get_race_results`, `analyze_laps`, `analyze_pits_and_stints`, `compare_drivers`, `get_race_control`, `get_session_weather`, `get_stint_strategy`, `get_driver_telemetry`.
 
 Airflow is on http://localhost:8080 (`admin` / `admin`). The `pitwall_batch` DAG ingests Jolpica and OpenF1, runs `dbt build`, then `pitwall check`. Compose defaults the ingest source to `fixture` so a trigger works offline. Set `PITWALL_INGEST_SOURCE=api` on the Airflow service to hit the public APIs.
 
@@ -151,6 +187,6 @@ Captured from the public APIs for this slice:
 
 Known results locked by tests: Verstappen leads 2024 with 437 points and 9 wins, McLaren leads the constructors with 666, Farina wins the 1950 British Grand Prix, Norris wins Abu Dhabi 2024, and Verstappen's best clean lap in Singapore 2023 is 96.575s on lap 61.
 
-## Phase 1 boundaries
+## What this tree does not do
 
-See `ROADMAP.md`. In short: no full 1950–present backfill in the default run, no FastF1 cache download, no verified MQTT session (no token is committed), and the ClickHouse Kafka engine is optional rather than the default consumer.
+See `ROADMAP.md`. The default run does not backfill 1950–present. It does not call FastF1 over the network in CI. It does not connect to MQTT or to a live SignalR session unless you start that producer yourself, and no token is committed. The ClickHouse Kafka engine stays optional.
