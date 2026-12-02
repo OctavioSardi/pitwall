@@ -1,0 +1,10 @@
+.git
+**/.venv
+**/node_modules
+**/.next
+**/dist
+dbt/target
+dbt/logs
+**/__pycache__
+**/.pytest_cache
+evals/report.json

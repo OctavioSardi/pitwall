@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: pitwall
+    tables:
+      - name: driver_standings
+      - name: constructor_standings
+      - name: race_results
+      - name: races
+      - name: openf1_laps
+      - name: openf1_stints
+      - name: openf1_pits
+      - name: openf1_positions

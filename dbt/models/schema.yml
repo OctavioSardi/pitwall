@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: mart_driver_championship
+    columns:
+      - name: driver_id
+        tests: [not_null]
+      - name: season
+        tests: [not_null]
+      - name: position
+        tests: [not_null]
+  - name: mart_constructor_championship
+    columns:
+      - name: constructor_id
+        tests: [not_null]
+  - name: mart_race_results
+    columns:
+      - name: driver_id
+        tests: [not_null]
+      - name: status
+        tests: [not_null]
+  - name: mart_lap_summary
+    columns:
+      - name: session_key
+        tests: [not_null]
+      - name: driver_number
+        tests: [not_null]
+  - name: stg_openf1_stints
+    columns:
+      - name: compound
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET", "UNKNOWN"]

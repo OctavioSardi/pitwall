@@ -1,0 +1,112 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        working-directory: python
+        run: |
+          uv sync
+          uv run ruff check src tests
+          uv run pytest
+
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @pitwall/api build
+      - run: pnpm --filter @pitwall/mcp build
+      - run: pnpm --filter @pitwall/dashboard build
+
+  eval:
+    runs-on: ubuntu-latest
+    needs: [typescript]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @pitwall/contracts build && pnpm --filter @pitwall/data build && pnpm --filter @pitwall/api build && pnpm --filter @pitwall/mcp build
+      - name: MCP fixture evaluation
+        working-directory: python
+        run: |
+          uv sync
+          uv run pytest -m eval
+
+  warehouse:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pitwall
+          POSTGRES_PASSWORD: pitwall
+          POSTGRES_DB: pitwall
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pitwall -d pitwall"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.3
+        env:
+          CLICKHOUSE_USER: pitwall
+          CLICKHOUSE_PASSWORD: pitwall
+          CLICKHOUSE_DB: pitwall
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --user pitwall --password pitwall --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      CLICKHOUSE_HOST: localhost
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_USER: pitwall
+      CLICKHOUSE_PASSWORD: pitwall
+      CLICKHOUSE_DATABASE: pitwall
+      POSTGRES_DSN: postgresql://pitwall:pitwall@localhost:5432/pitwall
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Seed, dbt, quality
+        working-directory: python
+        run: |
+          uv sync --extra dbt
+          uv run pitwall db init
+          uv run pitwall seed
+          uv run --extra dbt dbt build --project-dir ../dbt --profiles-dir ../dbt
+          uv run pitwall check
+          uv run pytest -m integration -k "not redpanda"
