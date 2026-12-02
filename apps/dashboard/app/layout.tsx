@@ -19,7 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <header className="top">
             <div className="brand">
               <strong>PITWALL</strong>
-              <span>1950 to the live feed</span>
+              <span>Live races and the 2026 season</span>
             </div>
             <nav>
               <Link href="/">Standings</Link>

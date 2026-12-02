@@ -18,9 +18,11 @@ export async function logUsage(entry: {
   const base = process.env.PITWALL_API_URL;
   if (!base) return;
   try {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (process.env.PITWALL_INTERNAL_TOKEN) headers["x-pitwall-token"] = process.env.PITWALL_INTERNAL_TOKEN;
     await fetch(`${base.replace(/\/$/, "")}/v1/internal/mcp-usage`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify(entry),
     });
   } catch {

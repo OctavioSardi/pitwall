@@ -7,6 +7,7 @@ MQTT payloads into the same messages the replay fixture produces.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -19,6 +20,7 @@ LIVE_TOPICS = (
     "v1/pit",
     "v1/stints",
     "v1/race_control",
+    "v1/weather",
 )
 
 
@@ -67,6 +69,7 @@ class OpenF1MqttFeed:
         try:
             while limit is None or produced < limit:
                 if not queue:
+                    time.sleep(0.05)
                     continue
                 yield queue.pop(0)
                 produced += 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -75,3 +76,70 @@ class KafkaBus:
         finally:
             consumer.close()
         return collected
+
+    def consume_committed(
+        self,
+        topics: list[str],
+        handler: Callable[[list[dict[str, Any]]], None],
+        *,
+        group_id: str,
+        until_idle: float | None = None,
+        batch_size: int = 200,
+        flush_seconds: float = 0.8,
+    ) -> int:
+        """Read with a stable consumer group and commit only after `handler` returns.
+
+        A restart continues from the committed offset. `auto.offset.reset` is
+        `earliest` only when this group has never committed that partition.
+        `until_idle` stops after that many seconds with no records, which is
+        how the one-shot replay command finishes. The long-running consumer
+        leaves it unset.
+        """
+        from confluent_kafka import Consumer, KafkaError
+
+        consumer = Consumer(
+            {
+                "bootstrap.servers": self.brokers,
+                "group.id": group_id,
+                "auto.offset.reset": "earliest",
+                "enable.auto.commit": False,
+                "session.timeout.ms": 10000,
+            }
+        )
+        consumer.subscribe(topics)
+        handled = 0
+        batch: list[dict[str, Any]] = []
+        last_record = None
+        idle_for = 0.0
+        flush_at = time.monotonic() + flush_seconds
+        try:
+            while True:
+                polled = consumer.poll(0.2)
+                if polled is None:
+                    idle_for += 0.2
+                elif polled.error():
+                    if polled.error().code() == KafkaError._PARTITION_EOF:
+                        idle_for += 0.2
+                    else:
+                        raise RuntimeError(polled.error())
+                else:
+                    idle_for = 0.0
+                    batch.append(json.loads(polled.value().decode()))
+                    last_record = polled
+                ready = batch and (len(batch) >= batch_size or time.monotonic() >= flush_at)
+                if ready:
+                    handler(batch)
+                    consumer.commit(message=last_record, asynchronous=False)
+                    handled += len(batch)
+                    batch = []
+                    last_record = None
+                    flush_at = time.monotonic() + flush_seconds
+                if until_idle is not None and idle_for >= until_idle:
+                    if batch and last_record is not None:
+                        handler(batch)
+                        consumer.commit(message=last_record, asynchronous=False)
+                        handled += len(batch)
+                    break
+        finally:
+            consumer.close()
+        return handled

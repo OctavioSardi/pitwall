@@ -122,7 +122,12 @@ def run_suite(*, persist: bool = False, port: int = 4017) -> dict[str, Any]:
                     continue
                 text = call["content"][0]["text"]
                 payload = json.loads(text)
-            results.append(score_case(case, payload))
+            scored = score_case(case, payload)
+            from pitwall.eval.judge import judge_available, judge_case
+
+            if judge_available() and case.get("rubric"):
+                scored["judge"] = judge_case(case, payload)
+            results.append(scored)
     finally:
         if session:
             session.close()

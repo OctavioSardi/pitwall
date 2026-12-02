@@ -19,3 +19,4 @@ evals/report.json
 python/.venv/
 airflow/logs/
 *.tsbuildinfo
+.fastf1-cache/

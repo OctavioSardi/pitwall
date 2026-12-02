@@ -83,7 +83,7 @@ services:
       REDPANDA_BROKERS: redpanda:9092
       PITWALL_REPO_ROOT: /opt/pitwall
       PITWALL_INGEST_SOURCE: fixture
-      PITWALL_SEASON: "2024"
+      PITWALL_SEASON: "2026"
       PITWALL_SESSION_KEY: "9165"
       AIRFLOW_HOME: /opt/airflow
       CONNECTION_CHECK_MAX_COUNT: "0"
@@ -109,6 +109,67 @@ services:
       retries: 20
       start_period: 120s
     mem_limit: 2g
+
+  live-consumer:
+    profiles: ["live", "signalr"]
+    build:
+      context: .
+      dockerfile: python/Dockerfile
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_USER: pitwall
+      CLICKHOUSE_PASSWORD: pitwall
+      CLICKHOUSE_DATABASE: pitwall
+      REDPANDA_BROKERS: redpanda:9092
+      PITWALL_REPO_ROOT: /opt/pitwall
+      PITWALL_SEASON: "2026"
+      PITWALL_LIVE_CONSUMER_GROUP: pitwall-live
+    command: ["live", "consume"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 512m
+
+  live-replay:
+    profiles: ["live"]
+    build:
+      context: .
+      dockerfile: python/Dockerfile
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      REDPANDA_BROKERS: redpanda:9092
+      PITWALL_REPO_ROOT: /opt/pitwall
+    command: ["live", "produce", "--mode", "replay", "--speed", "60"]
+    depends_on:
+      live-consumer:
+        condition: service_started
+      redpanda:
+        condition: service_healthy
+    restart: "no"
+    mem_limit: 512m
+
+  live-signalr:
+    profiles: ["signalr"]
+    build:
+      context: .
+      dockerfile: python/Dockerfile
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      REDPANDA_BROKERS: redpanda:9092
+      PITWALL_REPO_ROOT: /opt/pitwall
+      F1TV_SUBSCRIPTION_TOKEN: ${F1TV_SUBSCRIPTION_TOKEN:-}
+    command: ["live", "signalr"]
+    depends_on:
+      live-consumer:
+        condition: service_started
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 512m
 
 volumes:
   postgres-data:

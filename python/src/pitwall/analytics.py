@@ -105,6 +105,10 @@ def timing_rows(
         driver = by_number.get(driver_number, {})
         gap = latest_gap.get(driver_number, {})
         stats = lap_stats.get(driver_number, {})
+        stint = _current_stint(stints, driver_number)
+        stint_laps = None
+        if stint is not None:
+            stint_laps = int(stint["lap_end"]) - int(stint["lap_start"]) + 1
         rows.append(
             {
                 "position": int(position["position"]),
@@ -118,11 +122,35 @@ def timing_rows(
                 "compound": compounds.get(driver_number),
                 "pitStops": stops.get(driver_number, 0),
                 "bestLap": _round(stats.get("best_lap")),
+                "lastLap": _last_lap(laps, driver_number),
+                "stintLap": stint_laps,
                 "asOf": position["date"],
             }
         )
     rows.sort(key=lambda row: (row["position"], row["driverNumber"]))
     return rows
+
+
+def _current_stint(stints: list[dict[str, Any]], driver: int) -> dict[str, Any] | None:
+    chosen = None
+    for stint in stints:
+        if int(stint["driver_number"]) != driver:
+            continue
+        if chosen is None or int(stint["stint_number"]) > int(chosen["stint_number"]):
+            chosen = stint
+    return chosen
+
+
+def _last_lap(laps: list[dict[str, Any]], driver: int) -> float | None:
+    chosen = None
+    for lap in laps:
+        if int(lap["driver_number"]) != driver or lap.get("lap_duration") is None:
+            continue
+        if chosen is None or int(lap["lap_number"]) > int(chosen["lap_number"]):
+            chosen = lap
+    if chosen is None:
+        return None
+    return _round(float(chosen["lap_duration"]))
 
 
 def _display_name(driver: dict[str, Any]) -> str:
@@ -301,6 +329,7 @@ def build_catalog(tables: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
                 "location": session["location"],
                 "circuit": session["circuit_short_name"],
                 "source": "historical",
+                "mode": "HISTORICAL",
                 "dataset": "fixture",
                 "asOf": _iso(as_of),
                 "rows": public_rows,

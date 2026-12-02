@@ -16,12 +16,16 @@ dependencies = [
   "pydantic-settings>=2.6",
   "pyyaml>=6.0",
   "typer>=0.15",
+  "websockets>=13,<16",
 ]
 
 [project.optional-dependencies]
 dbt = [
   "dbt-clickhouse>=1.9,<1.11",
   "dbt-core>=1.9,<1.13",
+]
+telemetry = [
+  "fastf1==3.10.0",
 ]
 
 [project.scripts]

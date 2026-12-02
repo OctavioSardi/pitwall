@@ -107,6 +107,45 @@ register(
 );
 
 register(
+  "get_race_control",
+  "Race-control messages, the current track status, and how many safety cars were deployed.",
+  { sessionKey: z.number().int().describe("OpenF1 session_key") },
+  async ({ sessionKey }) => apiGet(`/v1/sessions/${sessionKey}/race-control`),
+);
+
+register(
+  "get_session_weather",
+  "Track temperature, air temperature, humidity, rainfall, and wind for a session.",
+  { sessionKey: z.number().int() },
+  async ({ sessionKey }) => apiGet(`/v1/sessions/${sessionKey}/weather`),
+);
+
+register(
+  "get_stint_strategy",
+  "Tyre stints and pit count for a session. Omit driverNumber for every car.",
+  { sessionKey: z.number().int(), driverNumber: z.number().int().optional() },
+  async ({ sessionKey, driverNumber }) => {
+    const query = driverNumber === undefined ? "" : `?driverNumber=${driverNumber}`;
+    return apiGet(`/v1/sessions/${sessionKey}/strategy${query}`);
+  },
+);
+
+register(
+  "get_driver_telemetry",
+  "Downsampled car telemetry (speed, throttle, brake, gear, RPM, DRS, distance) for one driver, optionally compared with a second.",
+  {
+    sessionKey: z.number().int(),
+    driverNumber: z.number().int(),
+    compareTo: z.number().int().optional(),
+  },
+  async ({ sessionKey, driverNumber, compareTo }) => {
+    const query = new URLSearchParams({ driverNumber: String(driverNumber) });
+    if (compareTo !== undefined) query.set("compareTo", String(compareTo));
+    return apiGet(`/v1/sessions/${sessionKey}/telemetry?${query.toString()}`);
+  },
+);
+
+register(
   "compare_drivers",
   "Compare two drivers' best laps, average pace, compounds, and pit counts in one session. bestLapDelta is driver B minus driver A, in seconds.",
   { sessionKey: z.number().int(), driverA: z.number().int(), driverB: z.number().int() },

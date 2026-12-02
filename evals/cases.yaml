@@ -18,6 +18,14 @@
       contains: analyze_pits_and_stints
     - path: names
       contains: compare_drivers
+    - path: names
+      contains: get_race_control
+    - path: names
+      contains: get_session_weather
+    - path: names
+      contains: get_stint_strategy
+    - path: names
+      contains: get_driver_telemetry
 
 - id: standings_2024_champion
   tool: get_standings
@@ -157,3 +165,76 @@
       equals: SOFT
     - path: stints.1.compound
       equals: HARD
+
+- id: singapore_race_control
+  tool: get_race_control
+  arguments:
+    sessionKey: 9165
+  rubric: The answer should name the chequered flag and mention a safety car.
+  expect:
+    - path: trackStatus
+      equals: CHEQUERED
+    - path: messages.0.message
+      equals: GREEN LIGHT - PIT EXIT OPEN
+    - path: safetyCarDeployments
+      equals: 2
+
+- id: singapore_weather
+  tool: get_session_weather
+  arguments:
+    sessionKey: 9165
+  expect:
+    - path: latest.airTemperature
+      equals: 29.4
+    - path: latest.trackTemperature
+      equals: 35
+    - path: latest.humidity
+      equals: 77
+    - path: latest.rainfall
+      equals: 0
+    - path: latest.windSpeed
+      equals: 0.6
+    - path: latest.windDirection
+      equals: 171
+
+- id: verstappen_stint_strategy
+  tool: get_stint_strategy
+  arguments:
+    sessionKey: 9165
+    driverNumber: 1
+  expect:
+    - path: drivers.0.driverNumber
+      equals: 1
+    - path: drivers.0.pitStops
+      equals: 1
+    - path: drivers.0.stints.0.compound
+      equals: HARD
+    - path: drivers.0.stints.1.compound
+      equals: MEDIUM
+
+- id: sample_telemetry_verstappen
+  tool: get_driver_telemetry
+  arguments:
+    sessionKey: 9165
+    driverNumber: 1
+  expect:
+    - path: drivers.0.driverNumber
+      equals: 1
+    - path: drivers.0.samples.0.speed
+      equals: 280
+    - path: drivers.0.samples.0.distance
+      equals: 0
+
+- id: standings_2026_leader
+  tool: get_standings
+  arguments:
+    season: 2026
+  expect:
+    - path: standings.0.driverId
+      equals: antonelli
+    - path: standings.0.points
+      equals: 427
+    - path: standings.0.wins
+      equals: 10
+    - path: round
+      equals: 22

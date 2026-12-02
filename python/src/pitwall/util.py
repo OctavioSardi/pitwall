@@ -115,5 +115,11 @@ NATURAL_KEYS: dict[str, tuple[str, ...]] = {
     "openf1_pits": ("session_key", "driver_number", "lap_number", "date"),
     "openf1_positions": ("session_key", "driver_number", "date"),
     "openf1_intervals": ("session_key", "driver_number", "date"),
+    "openf1_meetings": ("meeting_key",),
     "live_messages": ("message_id",),
+    "live_race_control": ("message_id",),
+    "live_weather": ("message_id",),
+    "live_feed": ("session_key",),
+    "live_timing_state": ("session_key", "generation", "driver_number"),
+    "car_telemetry": ("session_key", "driver_number", "date"),
 }

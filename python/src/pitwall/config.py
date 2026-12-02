@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,8 @@ class Settings(BaseSettings):
     jolpica_base_url: str = "https://api.jolpi.ca/ergast/f1"
     openf1_base_url: str = "https://api.openf1.org/v1"
     openf1_token: str | None = None
+    f1tv_subscription_token: str | None = None
+    signalr_base_url: str = "https://livetiming.formula1.com/signalrcore"
     openf1_mqtt_host: str = "mqtt.openf1.org"
     openf1_mqtt_port: int = 8883
     openf1_max_per_second: float = 3
@@ -30,7 +33,19 @@ class Settings(BaseSettings):
     postgres_dsn: str = "postgresql://pitwall:pitwall@localhost:5432/pitwall"
     redpanda_brokers: str = "localhost:19092"
     live_topic: str = "openf1.live"
-    ingest_source: str = "api"
+    live_consumer_group: str = Field(
+        default="pitwall-live",
+        validation_alias=AliasChoices("LIVE_CONSUMER_GROUP", "PITWALL_LIVE_CONSUMER_GROUP"),
+    )
+    ingest_source: str = Field(
+        default="api",
+        validation_alias=AliasChoices("INGEST_SOURCE", "PITWALL_INGEST_SOURCE"),
+    )
+    season: int = Field(default=2026, validation_alias=AliasChoices("SEASON", "PITWALL_SEASON"))
+    fastf1_cache_dir: str = Field(
+        default=".fastf1-cache",
+        validation_alias=AliasChoices("FASTF1_CACHE_DIR", "PITWALL_FASTF1_CACHE"),
+    )
     pitwall_repo_root: str | None = None
 
 

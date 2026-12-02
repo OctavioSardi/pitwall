@@ -12,3 +12,7 @@ sources:
       - name: openf1_stints
       - name: openf1_pits
       - name: openf1_positions
+      - name: live_race_control
+      - name: live_weather
+      - name: car_telemetry
+      - name: openf1_meetings

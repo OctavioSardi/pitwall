@@ -6,6 +6,7 @@ select
     races.race_name,
     races.date as race_date,
     results.position,
+    results.position_text,
     results.points,
     results.driver_id,
     results.driver_code,
