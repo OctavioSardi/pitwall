@@ -43,4 +43,6 @@ export const TEAM_COLORS: Record<string, string> = {
   williams: "#64C4FF",
   sauber: "#52E252",
   alfa: "#9B0000",
+  audi: "#F50537",
+  cadillac: "#C4B48A",
 };

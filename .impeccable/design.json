@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T00:30:00Z",
+  "title": "Design System: Pitwall",
+  "extensions": {
+    "colorMeta": {
+      "canopy": { "role": "neutral", "displayName": "Canopy", "tonalRamp": ["#070806", "#0e110c", "#151910", "#1c2218", "#2a3224", "#4a5440", "#8b947e", "#e7eadf"] },
+      "pit-board": { "role": "primary", "displayName": "Pit board", "tonalRamp": ["#2a3208", "#4c5a10", "#738818", "#a4c428", "#e2f15a", "#ebf58a", "#f3f9b8", "#fafde4"] },
+      "ink": { "role": "neutral", "displayName": "Ink", "tonalRamp": ["#1a1814", "#3a362e", "#6a6558", "#8f8a7c", "#b7b2a4", "#d4cfc2", "#f3efe4", "#fbf9f3"] },
+      "flag-green": { "role": "success", "displayName": "Green flag", "tonalRamp": ["#06210f", "#0c3d1c", "#146b30", "#1f9a48", "#3dce6e", "#74e09a", "#b6f0cc", "#e7fbee"] },
+      "flag-red": { "role": "danger", "displayName": "Red flag", "tonalRamp": ["#2a0606", "#5c1010", "#8a1414", "#b10f0f", "#d23a32", "#e57a72", "#f3b8b2", "#fdeceb"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Board", "purpose": "Wordmark, panel titles, positions, and the focus number." },
+      "body": { "displayName": "UI", "purpose": "Controls, messages, and names." },
+      "data": { "displayName": "Timing", "purpose": "Gaps, laps, and temperatures, always tabular." }
+    },
+    "shadows": [
+      { "name": "menu", "value": "0 10px 24px rgba(0, 0, 0, 0.35)", "purpose": "Panels menu and hover tooltips." }
+    ],
+    "motion": [
+      { "name": "feed-pulse", "value": "1.4s ease-out infinite", "purpose": "The live and replay status dot. Off when the user prefers reduced motion." }
+    ],
+    "breakpoints": [
+      { "name": "workbench", "value": "1100px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Pressed tool",
+      "kind": "button",
+      "refersTo": "button-pressed",
+      "description": "The active preset, lock, or channel.",
+      "html": "<button class=\"ds-btn-pressed\">WALL</button>",
+      "css": ".ds-btn-pressed { background: #e2f15a; color: #16180c; border: 1px solid #e2f15a; border-radius: 4px; height: 28px; padding: 0 7px; letter-spacing: 0.08em; text-transform: uppercase; font: 600 11px/1 'Source Sans 3', sans-serif; } .ds-btn-pressed:focus-visible { outline: 1px solid #e2f15a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Chequered flag",
+      "kind": "chip",
+      "refersTo": "flag-chequered",
+      "description": "Track status. The pattern sits in the swatch; the word sits on a solid chip.",
+      "html": "<span class=\"ds-flag\"><svg viewBox=\"0 0 18 12\" width=\"18\" height=\"12\" aria-hidden=\"true\"><rect width=\"6\" height=\"6\" fill=\"#f4f1e4\"/><rect x=\"6\" width=\"6\" height=\"6\" fill=\"#14160f\"/><rect x=\"12\" width=\"6\" height=\"6\" fill=\"#f4f1e4\"/><rect y=\"6\" width=\"6\" height=\"6\" fill=\"#14160f\"/><rect x=\"6\" y=\"6\" width=\"6\" height=\"6\" fill=\"#f4f1e4\"/><rect x=\"12\" y=\"6\" width=\"6\" height=\"6\" fill=\"#14160f\"/></svg>CHEQUERED</span>",
+      "css": ".ds-flag { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border-radius: 4px; background: #f4f1e4; color: #14160f; font: 700 11px/1 'Barlow Condensed', sans-serif; letter-spacing: 0.08em; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The night pit board.",
+    "overview": "Pitwall is the screen an engineer reads under a canopy. The monitors are the light. The ground is asphalt with an olive cast, not a neutral grey. A pit-board yellow rule runs under the command bar, and that same yellow is the only chrome accent: the live selection, the pressed preset, the leader's position.",
+    "keyCharacteristics": [
+      "One viewport. Panels scroll inside themselves.",
+      "Tabular numerals on every time, gap, and temperature.",
+      "Team color is a swatch or a series, never a card border.",
+      "The track status is a flag: a small woven swatch beside high-contrast type."
+    ],
+    "rules": [],
+    "dos": [
+      "Do keep the page from scrolling on a desktop viewport.",
+      "Do put flag words on a solid chip, with the pattern only in the swatch.",
+      "Do scale every stint to the session's lap count.",
+      "Do keep car 1's first telemetry sample at 0 m and 280 km/h."
+    ],
+    "donts": [
+      "Don't put type on chequered stripes.",
+      "Don't draw a driver's stint bar as a percentage of that driver's own laps.",
+      "Don't query ClickHouse from the dashboard."
+    ]
+  }
+}

@@ -9,6 +9,7 @@ from pitwall.ingest.telemetry import (
     downsample_telemetry,
     extract_with_fastf1,
     load_telemetry_parquet,
+    reference_api_telemetry,
     reference_trace,
 )
 from pitwall.live.messages import messages_from_rows, normalize_live_payload, read_replay
@@ -173,6 +174,13 @@ def test_telemetry_schema_sample_and_downsampled_golden() -> None:
     assert golden == downsample_telemetry(reference_trace(), every=2)
     assert golden[0]["driver_number"] == 1
     assert golden[0]["speed"] == 280
+    assert golden[0]["distance"] == 0
+    car1 = [row for row in reference_trace() if row["driver_number"] == 1]
+    assert len(car1) >= 40
+    assert min(row["speed"] for row in car1) < 120
+    assert max(row["speed"] for row in car1) > 300
+    live = json.loads((find_repo_root() / "fixtures/serving/live_context.json").read_text())
+    assert live["9165"]["telemetry"] == reference_api_telemetry()
 
 
 def test_extract_with_fastf1_uses_cache_and_downsamples(monkeypatch, tmp_path) -> None:
