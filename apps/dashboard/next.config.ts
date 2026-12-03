@@ -1,9 +1,21 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
 
-const api = process.env.PITWALL_API_URL ?? "http://127.0.0.1:4000";
-
 const nextConfig: NextConfig = {
-  env: { PITWALL_API_URL: api },
+  output: "standalone",
+  outputFileTracingRoot: path.join(path.dirname(fileURLToPath(import.meta.url)), "../.."),
+  async headers() {
+    return [
+      {
+        source: "/pitwall-api/v1/sessions/:sessionKey/stream",
+        headers: [
+          { key: "X-Accel-Buffering", value: "no" },
+          { key: "Cache-Control", value: "no-cache, no-transform" },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

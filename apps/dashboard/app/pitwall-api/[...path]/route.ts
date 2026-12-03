@@ -1,18 +1,42 @@
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
-const api = process.env.PITWALL_API_URL ?? "http://127.0.0.1:4000";
+function apiBase() {
+  const configured = process.env["PITWALL_API_URL"];
+  return (configured && configured.length > 0 ? configured : "http://127.0.0.1:4000").replace(/\/$/, "");
+}
+
+function isEventStream(path: string[]) {
+  return path.length >= 2 && path[path.length - 1] === "stream";
+}
 
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const params = await context.params;
   const url = new URL(request.url);
-  const target = `${api.replace(/\/$/, "")}/${params.path.join("/")}${url.search}`;
-  const response = await fetch(target, {
-    cache: "no-store",
-    headers: { accept: request.headers.get("accept") ?? "*/*" },
-  });
+  const stream = isEventStream(params.path);
+  const target = `${apiBase()}/${params.path.map((segment) => encodeURIComponent(segment)).join("/")}${url.search}`;
+
+  let response: Response;
+  try {
+    response = await fetch(target, {
+      cache: "no-store",
+      headers: {
+        accept: stream ? "text/event-stream" : (request.headers.get("accept") ?? "*/*"),
+      },
+    });
+  } catch {
+    return Response.json({ error: "API unavailable" }, { status: 502 });
+  }
+
   const headers = new Headers();
   const contentType = response.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
   headers.set("cache-control", "no-cache, no-transform");
+  // Caddy and Nginx buffer SSE unless the upstream response opts out.
+  if (stream) {
+    if (!contentType) headers.set("content-type", "text/event-stream");
+    headers.set("x-accel-buffering", "no");
+    headers.set("connection", "keep-alive");
+  }
   return new Response(response.body, { status: response.status, headers });
 }

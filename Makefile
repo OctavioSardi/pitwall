@@ -1,4 +1,4 @@
-.PHONY: setup up down seed dbt replay check test test-py test-ts test-eval build
+.PHONY: setup up down seed dbt replay check test test-py test-ts test-eval build live signalr live-stack batch
 
 setup:
 	cd python && uv sync
@@ -24,6 +24,12 @@ live:
 
 signalr:
 	docker compose --profile signalr up -d --build live-consumer live-signalr
+
+live-stack:
+	docker compose --profile signalr up -d --build postgres clickhouse redpanda db-init live-consumer live-signalr api web
+
+batch:
+	docker compose --profile batch up -d --build
 
 check:
 	cd python && uv run pitwall check

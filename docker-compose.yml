@@ -3,10 +3,10 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: pitwall
-      POSTGRES_PASSWORD: pitwall
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pitwall}
       POSTGRES_DB: pitwall
     ports:
-      - "5432:5432"
+      - "${BIND_ADDR:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/postgres/01-airflow.sql:/docker-entrypoint-initdb.d/01-airflow.sql:ro
@@ -15,18 +15,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    restart: unless-stopped
     mem_limit: 512m
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.3
     environment:
       CLICKHOUSE_USER: pitwall
-      CLICKHOUSE_PASSWORD: pitwall
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-pitwall}
       CLICKHOUSE_DB: pitwall
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports:
-      - "8123:8123"
-      - "9000:9000"
+      - "${BIND_ADDR:-127.0.0.1}:${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "${BIND_ADDR:-127.0.0.1}:${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
     ulimits:
       nofile:
         soft: 262144
@@ -34,10 +35,15 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--user", "pitwall", "--password", "pitwall", "--query", "SELECT 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query \"SELECT 1\"",
+        ]
       interval: 5s
       timeout: 5s
       retries: 30
+    restart: unless-stopped
     mem_limit: 1536m
 
   redpanda:
@@ -52,38 +58,55 @@ services:
       - --kafka-addr
       - internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr
-      - internal://redpanda:9092,external://localhost:19092
+      - internal://redpanda:9092,external://127.0.0.1:19092
     ports:
-      - "19092:19092"
+      - "${BIND_ADDR:-127.0.0.1}:${REDPANDA_PORT:-19092}:19092"
     healthcheck:
       test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
       interval: 5s
       timeout: 10s
       retries: 30
       start_period: 15s
+    restart: unless-stopped
     mem_limit: 768m
 
+  db-init:
+    build:
+      context: .
+      dockerfile: python/Dockerfile
+    command: ["db", "init"]
+    environment: &warehouse-env
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_USER: pitwall
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-pitwall}
+      CLICKHOUSE_DATABASE: pitwall
+      POSTGRES_DSN: postgresql://pitwall:${POSTGRES_PASSWORD:-pitwall}@postgres:5432/pitwall
+      REDPANDA_BROKERS: redpanda:9092
+      PITWALL_REPO_ROOT: /opt/pitwall
+      PITWALL_INGEST_SOURCE: fixture
+      PITWALL_SEASON: ${PITWALL_SEASON:-2026}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: "no"
+    mem_limit: 384m
+
   airflow:
+    profiles: ["batch"]
     build:
       context: .
       dockerfile: airflow/Dockerfile
     environment:
+      <<: *warehouse-env
       AIRFLOW__CORE__EXECUTOR: SequentialExecutor
-      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://pitwall:pitwall@postgres:5432/airflow
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://pitwall:${POSTGRES_PASSWORD:-pitwall}@postgres:5432/airflow
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
       AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
       AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_PORT: "8123"
-      CLICKHOUSE_USER: pitwall
-      CLICKHOUSE_PASSWORD: pitwall
-      CLICKHOUSE_DATABASE: pitwall
-      POSTGRES_DSN: postgresql://pitwall:pitwall@postgres:5432/pitwall
-      REDPANDA_BROKERS: redpanda:9092
-      PITWALL_REPO_ROOT: /opt/pitwall
-      PITWALL_INGEST_SOURCE: fixture
-      PITWALL_SEASON: "2026"
       PITWALL_SESSION_KEY: "9165"
       AIRFLOW_HOME: /opt/airflow
       CONNECTION_CHECK_MAX_COUNT: "0"
@@ -95,12 +118,14 @@ services:
       _AIRFLOW_WWW_USER_LASTNAME: Wall
       _AIRFLOW_WWW_USER_EMAIL: admin@example.com
     ports:
-      - "8080:8080"
+      - "${BIND_ADDR:-127.0.0.1}:${AIRFLOW_PORT:-8080}:8080"
     volumes:
       - ./airflow/dags:/opt/airflow/dags:ro
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
     command: ["bash", "-c", "airflow scheduler & exec airflow webserver"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
@@ -108,6 +133,7 @@ services:
       timeout: 10s
       retries: 20
       start_period: 120s
+    restart: unless-stopped
     mem_limit: 2g
 
   live-consumer:
@@ -116,17 +142,12 @@ services:
       context: .
       dockerfile: python/Dockerfile
     environment:
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_PORT: "8123"
-      CLICKHOUSE_USER: pitwall
-      CLICKHOUSE_PASSWORD: pitwall
-      CLICKHOUSE_DATABASE: pitwall
-      REDPANDA_BROKERS: redpanda:9092
-      PITWALL_REPO_ROOT: /opt/pitwall
-      PITWALL_SEASON: "2026"
+      <<: *warehouse-env
       PITWALL_LIVE_CONSUMER_GROUP: pitwall-live
     command: ["live", "consume"]
     depends_on:
+      db-init:
+        condition: service_completed_successfully
       clickhouse:
         condition: service_healthy
       redpanda:
@@ -140,9 +161,7 @@ services:
       context: .
       dockerfile: python/Dockerfile
     environment:
-      CLICKHOUSE_HOST: clickhouse
-      REDPANDA_BROKERS: redpanda:9092
-      PITWALL_REPO_ROOT: /opt/pitwall
+      <<: *warehouse-env
     command: ["live", "produce", "--mode", "replay", "--speed", "60"]
     depends_on:
       live-consumer:
@@ -158,16 +177,85 @@ services:
       context: .
       dockerfile: python/Dockerfile
     environment:
-      CLICKHOUSE_HOST: clickhouse
-      REDPANDA_BROKERS: redpanda:9092
-      PITWALL_REPO_ROOT: /opt/pitwall
+      <<: *warehouse-env
       F1TV_SUBSCRIPTION_TOKEN: ${F1TV_SUBSCRIPTION_TOKEN:-}
     command: ["live", "signalr"]
     depends_on:
+      db-init:
+        condition: service_completed_successfully
       live-consumer:
         condition: service_started
       redpanda:
         condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 512m
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      API_PORT: "4000"
+      PITWALL_DATA_SOURCE: clickhouse
+      PITWALL_REPO_ROOT: /opt/pitwall
+      PITWALL_SEASON: ${PITWALL_SEASON:-2026}
+      PITWALL_INTERNAL_TOKEN: ${PITWALL_INTERNAL_TOKEN:-}
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_USER: pitwall
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-pitwall}
+      CLICKHOUSE_DATABASE: pitwall
+      POSTGRES_DSN: postgresql://pitwall:${POSTGRES_PASSWORD:-pitwall}@postgres:5432/pitwall
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${API_PORT:-4000}:4000"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+    mem_limit: 256m
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+      PITWALL_API_URL: http://api:4000
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
     restart: unless-stopped
     mem_limit: 512m
 

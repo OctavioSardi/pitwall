@@ -66,7 +66,7 @@ def _postgres(settings: Settings):
 
 def _kafka_broker_for_clickhouse(settings: Settings) -> str:
     # ClickHouse runs inside compose and must use the docker DNS name.
-    # Hosts running the CLI on the host use localhost:19092, which ClickHouse
+    # Hosts running the CLI on the host use 127.0.0.1:19092, which ClickHouse
     # inside Docker cannot dial. PITWALL_KAFKA_BROKER_INTERNAL overrides it.
     import os
 
