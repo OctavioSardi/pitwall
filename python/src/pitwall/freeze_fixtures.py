@@ -33,6 +33,7 @@ from pitwall.ingest.openf1 import (
     parse_sessions,
     parse_stints,
 )
+from pitwall.ingest.telemetry import downsample_telemetry, reference_trace
 from pitwall.live.messages import downsample_intervals, messages_from_rows, write_replay
 from pitwall.paths import find_repo_root, golden_dir, replay_path, serving_catalog_path
 from pitwall.util import NATURAL_KEYS, dedupe_rows
@@ -101,6 +102,8 @@ def write_golden(root: Path, tables: dict[str, list[dict[str, Any]]]) -> None:
         ]
     )
     pq.write_table(sample, destination / "telemetry_schema_sample.parquet")
+    downsampled = downsample_telemetry(reference_trace(), every=2)
+    pq.write_table(pa.Table.from_pylist(downsampled), destination / "telemetry_downsampled.parquet")
 
 
 def write_serving(root: Path, tables: dict[str, list[dict[str, Any]]]) -> None:

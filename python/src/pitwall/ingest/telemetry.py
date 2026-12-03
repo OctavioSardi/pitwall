@@ -11,6 +11,8 @@ locks the column contract.
 
 from __future__ import annotations
 
+import math
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,28 +36,167 @@ TELEMETRY_COLUMNS = (
 FASTF1_VERSION = "3.10.0"
 
 
+# Marina Bay race-lap length and a speed profile along it, in metres and km/h.
+# Car 1 is anchored at 280 km/h on the start/finish line.
+_LAP_METRES = 5063.0
+_MARINA_SPEED: tuple[tuple[float, float], ...] = (
+    (0, 280),
+    (180, 304),
+    (360, 321),
+    (500, 174),
+    (640, 91),
+    (820, 146),
+    (1020, 114),
+    (1260, 208),
+    (1520, 279),
+    (1720, 149),
+    (1920, 98),
+    (2180, 192),
+    (2460, 258),
+    (2680, 128),
+    (2880, 82),
+    (3140, 168),
+    (3400, 107),
+    (3640, 201),
+    (3900, 252),
+    (4140, 118),
+    (4360, 186),
+    (4600, 264),
+    (4840, 312),
+    (5063, 294),
+)
+
+
 def reference_trace() -> list[dict[str, Any]]:
-    """Small car-data trace the golden parquet is built from. Not a live download."""
+    """Synthetic Marina Bay lap for cars 1 (VER) and 16 (LEC).
+
+    Not a live download. The first sample of each car keeps the historical
+    anchor (distance 0, 280 km/h and 270 km/h) so the serving fixture and the
+    eval case stay stable. Later samples are a full lap, with braking zones,
+    so a chart has a shape instead of four almost-flat points.
+    """
     rows: list[dict[str, Any]] = []
-    for driver, base_speed in ((1, 280), (16, 270)):
-        for index in range(6):
+    for driver in (1, 16):
+        samples = _lap_samples(driver)
+        for index, sample in enumerate(samples):
+            moment = datetime(2023, 9, 17, 13, 10, tzinfo=UTC) + timedelta(milliseconds=220 * index)
+            distance = float(sample["distance"])
+            angle = (distance / _LAP_METRES) * math.tau
             rows.append(
                 {
                     "session_key": 9165,
                     "driver_number": driver,
-                    "date": f"2023-09-17T12:10:0{index}Z",
-                    "distance": float(index * 50),
-                    "speed": float(base_speed + index),
-                    "throttle": float(100 - index),
-                    "brake": 1 if index == 5 else 0,
-                    "n_gear": 8,
-                    "rpm": 11000 + index * 10,
-                    "drs": 1 if index >= 4 else 0,
-                    "x": index * 10,
-                    "y": index,
+                    "date": moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    "distance": distance,
+                    "speed": float(sample["speed"]),
+                    "throttle": float(sample["throttle"]),
+                    "brake": sample["brake"],
+                    "n_gear": sample["gear"],
+                    "rpm": sample["rpm"],
+                    "drs": sample["drs"],
+                    "x": round(math.cos(angle) * 900, 3),
+                    "y": round(math.sin(angle) * 420, 3),
                 }
             )
     return rows
+
+
+def reference_api_telemetry() -> dict[str, list[dict[str, Any]]]:
+    """Car 1 and car 16 traces in the serving-fixture sample shape."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in reference_trace():
+        coerced = _coerce_row(row)
+        grouped.setdefault(str(coerced["driver_number"]), []).append(
+            {
+                "distance": coerced["distance"],
+                "speed": coerced["speed"],
+                "throttle": coerced["throttle"],
+                "brake": coerced["brake"],
+                "gear": coerced["n_gear"],
+                "rpm": coerced["rpm"],
+                "drs": coerced["drs"],
+            }
+        )
+    return grouped
+
+
+def _interp_speed(distance: float) -> float:
+    points = _MARINA_SPEED
+    if distance <= points[0][0]:
+        return points[0][1]
+    for (left_d, left_v), (right_d, right_v) in zip(points, points[1:], strict=True):
+        if distance <= right_d:
+            span = right_d - left_d
+            blend = 0.0 if span == 0 else (distance - left_d) / span
+            return left_v + (right_v - left_v) * blend
+    return points[-1][1]
+
+
+def _speed_at(distance: float, driver: int) -> int:
+    own = _interp_speed(distance)
+    if driver == 1:
+        return int(round(own))
+    ahead = _interp_speed(min(_LAP_METRES, distance + 28))
+    if ahead < own - 1:
+        return int(round(max(78, ahead)))
+    return int(round(max(78, own - 10)))
+
+
+def _gear_for(speed: float) -> int:
+    if speed < 80:
+        return 2
+    if speed < 115:
+        return 3
+    if speed < 150:
+        return 4
+    if speed < 185:
+        return 5
+    if speed < 220:
+        return 6
+    if speed < 255:
+        return 7
+    return 8
+
+
+def _lap_samples(driver: int) -> list[dict[str, float | int]]:
+    distances = [0.0]
+    cursor = 62.0
+    while cursor < _LAP_METRES:
+        distances.append(cursor)
+        cursor += 62.0
+    if distances[-1] != _LAP_METRES:
+        distances.append(_LAP_METRES)
+    speeds = [_speed_at(distance, driver) for distance in distances]
+    samples: list[dict[str, float | int]] = []
+    for index, distance in enumerate(distances):
+        speed = speeds[index]
+        nxt = speeds[index + 1] if index + 1 < len(speeds) else speed
+        delta = nxt - speed
+        if index == 0:
+            throttle, brake, gear, rpm, drs = 100, 0, 8, 11000, 0
+            speed = 280 if driver == 1 else 270
+        else:
+            if delta < -8:
+                throttle, brake = 0, 1
+            elif delta > 4:
+                throttle, brake = 100, 0
+            else:
+                throttle, brake = 72, 0
+            gear = _gear_for(speed)
+            rpm = int(min(12800, max(6500, 4200 + speed * 26)))
+            drs = 1 if speed >= 275 and (200 <= distance <= 460 or 4680 <= distance <= 5020) else 0
+        samples.append(
+            {
+                "distance": distance,
+                "speed": speed,
+                "throttle": throttle,
+                "brake": brake,
+                "gear": gear,
+                "rpm": rpm,
+                "drs": drs,
+            }
+        )
+    return samples
 
 
 def downsample_telemetry(rows: list[dict[str, Any]], *, every: int = 25) -> list[dict[str, Any]]:
