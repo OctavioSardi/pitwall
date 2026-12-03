@@ -25,6 +25,7 @@ import type {
 } from "@pitwall/contracts";
 import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
+import { pickTelemetryDrivers } from "./telemetry.js";
 import type { PitwallStore } from "./types.js";
 
 interface Catalog {
@@ -247,7 +248,9 @@ export class FixtureStore implements PitwallStore {
     const wanted = [driverNumber, compareTo].filter((value): value is number => value !== undefined);
     const stored = this.liveFile[String(sessionKey)]?.telemetry ?? {};
     const timing = await this.timing(sessionKey);
-    const numbers = wanted.length ? wanted : timing.rows.slice(0, 2).map((row) => row.driverNumber);
+    const numbers = wanted.length
+      ? wanted
+      : pickTelemetryDrivers(timing.rows, (number) => stored[String(number)]?.length ?? 0);
     return {
       sessionKey,
       drivers: numbers.map((number) => ({

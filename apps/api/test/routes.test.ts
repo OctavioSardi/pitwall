@@ -46,6 +46,22 @@ describe("fixture API", () => {
     const telemetry = await app.inject({ method: "GET", url: "/v1/sessions/9165/telemetry?driverNumber=1" });
     expect(telemetry.json().drivers[0].samples[0].speed).toBe(280);
 
+    const openTelemetry = await app.inject({ method: "GET", url: "/v1/sessions/9165/telemetry" });
+    expect(openTelemetry.statusCode).toBe(200);
+    expect(openTelemetry.json().drivers.map((driver: { acronym: string }) => driver.acronym)).toEqual(["VER", "LEC"]);
+    expect(openTelemetry.json().drivers.map((driver: { samples: unknown[] }) => driver.samples.length)).toEqual([83, 83]);
+    expect(openTelemetry.json().drivers[0].samples[0].speed).toBe(280);
+    expect(openTelemetry.json().drivers[1].samples[0].speed).toBe(270);
+
+    const emptyPair = await app.inject({
+      method: "GET",
+      url: "/v1/sessions/9165/telemetry?driverNumber=55&compareTo=4",
+    });
+    expect(emptyPair.json().drivers.map((driver: { acronym: string; samples: unknown[] }) => [driver.acronym, driver.samples.length])).toEqual([
+      ["SAI", 0],
+      ["NOR", 0],
+    ]);
+
     const open = await app.inject({
       method: "POST",
       url: "/v1/internal/mcp-usage",
