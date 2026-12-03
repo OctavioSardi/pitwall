@@ -24,6 +24,7 @@ import type {
 } from "@pitwall/contracts";
 import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
+import { pickTelemetryDrivers } from "./telemetry.js";
 import type { PitwallStore } from "./types.js";
 
 export interface ClickHouseConfig {
@@ -536,7 +537,6 @@ export class ClickHouseStore implements PitwallStore {
   async telemetry(sessionKey: number, driverNumber?: number, compareTo?: number): Promise<TelemetryResponse> {
     const timing = await this.timing(sessionKey);
     const wanted = [driverNumber, compareTo].filter((value): value is number => value !== undefined);
-    const numbers = wanted.length ? wanted : timing.rows.slice(0, 2).map((row) => row.driverNumber);
     const rows = await this.query<Record<string, unknown>>(
       `SELECT driver_number, distance, speed, throttle, brake, n_gear, rpm, drs
        FROM car_telemetry FINAL
@@ -544,6 +544,12 @@ export class ClickHouseStore implements PitwallStore {
        ORDER BY driver_number, date`,
       { sessionKey },
     );
+    const counts = new Map<number, number>();
+    for (const row of rows) {
+      const number = num(row.driver_number);
+      counts.set(number, (counts.get(number) ?? 0) + 1);
+    }
+    const numbers = wanted.length ? wanted : pickTelemetryDrivers(timing.rows, (number) => counts.get(number) ?? 0);
     return {
       sessionKey,
       drivers: numbers.map((number) => ({

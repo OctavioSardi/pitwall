@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import GridLayout, { useContainerWidth, type Layout } from "react-grid-layout";
+import GridLayout, { useContainerWidth, type Compactor, type Layout } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import {
   compareTarget,
@@ -18,10 +18,10 @@ import {
   PANEL_LABEL,
   PRESETS,
   ROWS,
+  fitLayout,
   layoutFor,
   loadPersisted,
   sameIds,
-  sanitize,
   savePersisted,
   type GridItem,
   type PanelId,
@@ -33,6 +33,27 @@ import { ControlPanel, FocusPanel, StandingsPanel, StintsPanel, TelemetryPanel, 
 
 const MARGIN = 6;
 const PAD = 6;
+
+const boundedCompactor: Compactor = {
+  type: "vertical",
+  allowOverlap: false,
+  compact(layout, cols) {
+    return fitLayout(
+      layout.map((entry) => ({
+        ...entry,
+        i: entry.i,
+        x: entry.x,
+        y: entry.y,
+        w: entry.w,
+        h: entry.h,
+        minW: entry.minW ?? 2,
+        minH: entry.minH ?? 2,
+      })),
+      ROWS,
+      cols,
+    );
+  },
+};
 
 export function Workbench() {
   const [seasons, setSeasons] = useState<number[]>([]);
@@ -70,7 +91,7 @@ export function Workbench() {
       if (stored && Array.isArray(stored.visible) && Array.isArray(stored.layout)) {
         const nextVisible = stored.visible.filter((id): id is PanelId => PANEL_IDS.includes(id));
         setVisible(nextVisible.length ? nextVisible : spec.visible);
-        setLayout(sanitize(stored.layout.filter((entry) => nextVisible.includes(entry.i as PanelId))));
+        setLayout(fitLayout(stored.layout.filter((entry) => nextVisible.includes(entry.i as PanelId))));
       }
     }
     setReady(true);
@@ -182,12 +203,17 @@ export function Workbench() {
   useEffect(() => {
     const numbers = snapshot?.timing.rows.map((row) => row.driverNumber) ?? [];
     if (driverA !== null || numbers.length === 0) return;
-    const preferred = [1, 16].filter((number) => numbers.includes(number));
-    const first = preferred[0] ?? numbers[0] ?? null;
-    const second = preferred[1] ?? numbers.find((number) => number !== first) ?? first;
+    const sampled = telemetry
+      .filter((driver) => driver.samples.length > 0 && numbers.includes(driver.driverNumber))
+      .map((driver) => driver.driverNumber);
+    const universe = sampled.length ? sampled : numbers;
+    const preferred = [1, 16].filter((number) => universe.includes(number));
+    const pool = preferred.length ? preferred : universe;
+    const first = pool[0] ?? null;
+    const second = pool[1] ?? numbers.find((number) => number !== first) ?? first;
     setDriverA(first);
     setDriverB(second);
-  }, [snapshot, driverA]);
+  }, [snapshot, driverA, telemetry]);
 
   useEffect(() => {
     if (sessionKey === null) return;
@@ -262,7 +288,7 @@ export function Workbench() {
       const spec = PRESETS[next];
       const nextVisible = stored?.visible?.length ? stored.visible.filter((id): id is PanelId => PANEL_IDS.includes(id)) : spec.visible;
       const nextLayout = stored?.layout?.length
-        ? sanitize(stored.layout.filter((entry) => nextVisible.includes(entry.i as PanelId)))
+        ? fitLayout(stored.layout.filter((entry) => nextVisible.includes(entry.i as PanelId)))
         : layoutFor(next, nextVisible);
       setPreset(next);
       setVisible(nextVisible);
@@ -298,15 +324,15 @@ export function Workbench() {
   }, [preset]);
 
   const onLayoutChange = useCallback((next: Layout) => {
-    const cleaned = sanitize(
+    const cleaned = fitLayout(
       next.map((entry) => ({
         i: entry.i,
         x: entry.x,
         y: entry.y,
         w: entry.w,
         h: entry.h,
-        minW: 2,
-        minH: 2,
+        minW: entry.minW ?? 2,
+        minH: entry.minH ?? 2,
       })),
     );
     setLayout((current) => (sameLayout(current, cleaned) ? current : cleaned));
@@ -514,6 +540,7 @@ export function Workbench() {
               containerPadding: [PAD, PAD],
               maxRows: ROWS,
             }}
+            compactor={boundedCompactor}
             dragConfig={{ enabled: !locked, handle: ".drag-handle", bounded: true, threshold: 3 }}
             resizeConfig={{ enabled: !locked, handles: ["se"] }}
             onLayoutChange={onLayoutChange}

@@ -123,8 +123,13 @@ button, input, select { font: inherit; color: inherit; }
 .seg button[aria-pressed="true"], .tool[aria-pressed="true"], .menu > button[aria-expanded="true"] {
   background: var(--signal); color: var(--signal-ink);
 }
-.seg button:hover, .tool:hover, .menu > button:hover, .layout-tools > button:hover { background: var(--panel-2); }
-.seg button[aria-pressed="true"]:hover { background: var(--signal); }
+.seg button:hover, .tool:hover, .menu > button:not([aria-expanded="true"]):hover, .layout-tools > button:hover { background: var(--panel-2); }
+.seg button[aria-pressed="true"]:hover,
+.tool[aria-pressed="true"]:hover,
+.menu > button[aria-expanded="true"]:hover {
+  background: var(--signal);
+  color: var(--signal-ink);
+}
 .menu { position: relative; }
 .popover {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
@@ -135,7 +140,7 @@ button, input, select { font: inherit; color: inherit; }
 .popover label:hover { background: var(--panel-2); }
 
 .stage { flex: 1; min-height: 0; min-width: 0; position: relative; }
-.workbench-grid { height: 100%; }
+.workbench-grid { height: 100%; overflow: hidden; }
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
