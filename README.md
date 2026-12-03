@@ -89,6 +89,8 @@ make replay
 make check
 ```
 
+`docker compose up` starts Postgres, ClickHouse, Redpanda, a one-shot `db-init` (`pitwall db init`), the API, and the dashboard. Published ports bind to `127.0.0.1`. Airflow is the `batch` profile (`make batch`) so it stays off this command.
+
 ### Live with SignalR
 
 Free topics (timing tower, laps, race control, weather, track status, driver list, team radio) need no account:
@@ -117,7 +119,7 @@ docker compose --profile live up -d --build
 cd python && uv run pitwall live replay --speed 60
 ```
 
-The dashboard at http://localhost:3000/live is the race screen: timing tower, track status, race control, weather, stints, and a telemetry comparison. It reads a Server-Sent Events stream and falls back to polling if the stream drops. The badge reads `LIVE`, `REPLAY`, or `HISTORICAL`.
+The dashboard at http://127.0.0.1:3000/live is the race screen: timing tower, track status, race control, weather, stints, and a telemetry comparison. It reads a Server-Sent Events stream and falls back to polling if the stream drops. The badge reads `LIVE`, `REPLAY`, or `HISTORICAL`.
 
 `pitwall live mqtt` is the optional OpenF1 adapter. It does not connect unless `OPENF1_TOKEN` is set, and Pitwall does not require an OpenF1 subscription.
 
@@ -142,7 +144,7 @@ Fixture mode needs no Docker. It serves `fixtures/serving/catalog.json`:
 PITWALL_DATA_SOURCE=fixture pnpm --filter @pitwall/api dev
 ```
 
-Open http://localhost:3000 for the 2024 championship and Abu Dhabi results, and http://localhost:3000/live for the Singapore timing board. After `make replay` the timing source is `live`.
+Open http://127.0.0.1:3000 for the workbench, and http://127.0.0.1:3000/live for the same screen. After `make replay` the timing source is `live`.
 
 MCP, for any client that speaks stdio:
 
@@ -160,9 +162,63 @@ MCP, for any client that speaks stdio:
 
 Tools: `get_current_session_state`, `get_live_timing`, `get_standings`, `get_constructor_standings`, `get_race_results`, `analyze_laps`, `analyze_pits_and_stints`, `compare_drivers`, `get_race_control`, `get_session_weather`, `get_stint_strategy`, `get_driver_telemetry`.
 
-Airflow is on http://localhost:8080 (`admin` / `admin`). The `pitwall_batch` DAG ingests Jolpica and OpenF1, runs `dbt build`, then `pitwall check`. Compose defaults the ingest source to `fixture` so a trigger works offline. Set `PITWALL_INGEST_SOURCE=api` on the Airflow service to hit the public APIs.
+Airflow is the `batch` profile, on http://127.0.0.1:8080 (`admin` / `admin`):
 
-If Airflow logs a timeout talking to Postgres while the host can still use `localhost:5432`, bridge forwarding may be dropped by an older iptables ruleset. `sudo iptables-legacy -P FORWARD ACCEPT` cleared that on one sandbox. Machines where Docker already accepts traffic on the Compose bridge do not need it.
+```bash
+make batch
+```
+
+The `pitwall_batch` DAG ingests Jolpica and OpenF1, runs `dbt build`, then `pitwall check`. Compose defaults the ingest source to `fixture` so a trigger works offline. Set `PITWALL_INGEST_SOURCE=api` on the Airflow service to hit the public APIs.
+
+If Airflow logs a timeout talking to Postgres while the host can still use `127.0.0.1:5432`, bridge forwarding may be dropped by an older iptables ruleset. `sudo iptables-legacy -P FORWARD ACCEPT` cleared that on one sandbox. Machines where Docker already accepts traffic on the Compose bridge do not need it.
+
+## VPS deployment
+
+Copy the env file, set the two passwords, and start the live stack with one compose command. `db-init` creates the ClickHouse and Postgres schemas when the volumes are empty, so the host does not need uv. `api` and the live services wait until that job exits 0. The `seed` run loads the frozen captures into that schema.
+
+```bash
+cp .env.example .env
+docker compose --profile signalr up -d --build \
+  postgres clickhouse redpanda db-init live-consumer live-signalr api web
+docker compose run --rm db-init seed
+```
+
+`make live-stack` is the same compose command. `make batch` adds Airflow, which asks for another 2 GB and is the piece to leave off a 4 GB VPS.
+
+The dashboard listens on `127.0.0.1:3000`. Server-side fetches inside the web container use `PITWALL_API_URL=http://api:4000`. The browser calls same-origin `/pitwall-api/...`, including `EventSource` on `/pitwall-api/v1/sessions/:sessionKey/stream`. Point the public HTTPS vhost at port 3000 only. The stream response sets `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform`.
+
+Env keys: `BIND_ADDR`, `POSTGRES_PASSWORD`, `CLICKHOUSE_PASSWORD`, `POSTGRES_DSN` (same password, for host tools), `F1TV_SUBSCRIPTION_TOKEN`, `PITWALL_SEASON`, `API_PORT`, `WEB_PORT`, `POSTGRES_PORT`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_NATIVE_PORT`, `REDPANDA_PORT`, `AIRFLOW_PORT`.
+
+### Caddy
+
+```caddy
+pitwall.yourdomain.com {
+	reverse_proxy 127.0.0.1:3000 {
+		flush_interval -1
+	}
+}
+```
+
+### Nginx
+
+```nginx
+server {
+	listen 443 ssl;
+	server_name pitwall.yourdomain.com;
+
+	location / {
+		proxy_pass http://127.0.0.1:3000;
+		proxy_http_version 1.1;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header Connection "";
+		proxy_buffering off;
+		proxy_cache off;
+		proxy_read_timeout 1h;
+	}
+}
+```
 
 ## Tests
 

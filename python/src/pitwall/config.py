@@ -24,14 +24,14 @@ class Settings(BaseSettings):
     jolpica_max_per_second: float = 4
     jolpica_max_per_minute: int = 200
 
-    clickhouse_host: str = "localhost"
+    clickhouse_host: str = "127.0.0.1"
     clickhouse_port: int = 8123
     clickhouse_user: str = "pitwall"
     clickhouse_password: str = "pitwall"
     clickhouse_database: str = "pitwall"
 
-    postgres_dsn: str = "postgresql://pitwall:pitwall@localhost:5432/pitwall"
-    redpanda_brokers: str = "localhost:19092"
+    postgres_dsn: str = "postgresql://pitwall:pitwall@127.0.0.1:5432/pitwall"
+    redpanda_brokers: str = "127.0.0.1:19092"
     live_topic: str = "openf1.live"
     live_consumer_group: str = Field(
         default="pitwall-live",

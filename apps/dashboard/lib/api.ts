@@ -1,4 +1,4 @@
-const base = process.env.PITWALL_API_URL ?? "http://127.0.0.1:4000";
+const base = process.env["PITWALL_API_URL"] || "http://127.0.0.1:4000";
 
 export interface Standing {
   position: number;
