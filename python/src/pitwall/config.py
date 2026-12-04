@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     clickhouse_database: str = "pitwall"
 
     postgres_dsn: str = "postgresql://pitwall:pitwall@127.0.0.1:5432/pitwall"
+    # 127.0.0.1, not localhost: librdkafka prefers ::1 and an IPv4 SSH tunnel never answers there.
     redpanda_brokers: str = "127.0.0.1:19092"
     live_topic: str = "openf1.live"
     live_consumer_group: str = Field(

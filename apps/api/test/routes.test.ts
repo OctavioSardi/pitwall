@@ -24,6 +24,9 @@ describe("fixture API", () => {
     const timing = await app.inject({ method: "GET", url: "/v1/sessions/9165/timing" });
     expect(timing.json().rows[0]).toMatchObject({ driverNumber: 55, acronym: "SAI", position: 1 });
 
+    const current = await app.inject({ method: "GET", url: "/v1/sessions/current" });
+    expect(current.json()).toMatchObject({ sessionKey: 9165, year: 2023, leader: { acronym: "SAI" } });
+
     const compare = await app.inject({
       method: "GET",
       url: "/v1/sessions/9165/compare?driverA=1&driverB=16",

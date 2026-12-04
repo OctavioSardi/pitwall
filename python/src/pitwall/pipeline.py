@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from pitwall.config import Settings
@@ -125,8 +126,25 @@ def _catalog(log: RunLog, tables: dict[str, list[dict[str, Any]]]) -> None:
         )
 
 
+def seed_tables(root: Path | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Frozen captures plus the downsampled car-telemetry parquet.
+
+    `load_tables` stays the parser oracle and is compared to golden parquet
+    one file per table. Telemetry is a separate fixture, so it is joined here
+    rather than inside `load_tables`.
+    """
+    from pitwall.ingest.telemetry import load_telemetry_parquet
+
+    repo = root or find_repo_root()
+    tables = load_tables(repo)
+    telemetry = repo / "fixtures" / "golden" / "telemetry_downsampled.parquet"
+    if telemetry.is_file():
+        tables["car_telemetry"] = load_telemetry_parquet(telemetry)
+    return tables
+
+
 def seed(settings: Settings) -> int:
-    return _load(settings, load_tables(find_repo_root()), "seed_fixtures")
+    return _load(settings, seed_tables(), "seed_fixtures")
 
 
 def ingest_jolpica(settings: Settings, season: int, source: str) -> int:

@@ -111,7 +111,7 @@ export function TimingPanel({
                       <button type="button" className="who" aria-pressed={focused} onClick={() => onFocus(row.driverNumber)}>
                         <i className="swatch" style={{ background: teamHex(row.teamColour) }} />
                         <b>{row.driverNumber}</b>
-                        <strong>{row.acronym}</strong>
+                        <strong>{row.acronym || row.driverNumber}</strong>
                       </button>
                     </td>
                     <td className="num">{formatGap(row.gapToLeader)}</td>
@@ -188,8 +188,8 @@ export function FocusPanel({
         />
         <datalist id="pitwall-drivers">
           {rows.map((row) => (
-            <option key={row.driverNumber} value={row.acronym}>
-              {row.fullName}
+            <option key={row.driverNumber} value={row.acronym || String(row.driverNumber)}>
+              {row.fullName || row.acronym || `Car ${row.driverNumber}`}
             </option>
           ))}
         </datalist>
@@ -208,9 +208,10 @@ export function FocusPanel({
               <div className="focus-id">
                 <b>{driver.driverNumber}</b>
                 <div>
-                  <strong>{driver.acronym}</strong>
+                  <strong>{driver.acronym || driver.driverNumber}</strong>
                   <span>
-                    {driver.fullName} · {driver.teamName}
+                    {driver.fullName || `Car ${driver.driverNumber}`}
+                    {driver.teamName ? ` · ${driver.teamName}` : ""}
                   </span>
                 </div>
                 <em>P{driver.position}</em>
@@ -255,7 +256,7 @@ export function FocusPanel({
                     .filter((row) => row.driverNumber !== driver.driverNumber)
                     .map((row) => (
                       <option key={row.driverNumber} value={row.driverNumber}>
-                        {row.acronym}
+                        {driverOptionLabel(row)}
                       </option>
                     ))}
                 </select>
@@ -350,7 +351,7 @@ export function TelemetryPanel({
           <select aria-label="Driver A" value={driverA ?? ""} onChange={(event) => onChangeA(Number(event.target.value))}>
             {rows.map((row) => (
               <option key={row.driverNumber} value={row.driverNumber}>
-                {row.acronym}
+                {driverOptionLabel(row)}
               </option>
             ))}
           </select>
@@ -360,7 +361,7 @@ export function TelemetryPanel({
           <select aria-label="Driver B" value={driverB ?? ""} onChange={(event) => onChangeB(Number(event.target.value))}>
             {rows.map((row) => (
               <option key={row.driverNumber} value={row.driverNumber}>
-                {row.acronym}
+                {driverOptionLabel(row)}
               </option>
             ))}
           </select>
@@ -508,6 +509,14 @@ export function StandingsPanel({ locked }: { locked: boolean }) {
   );
 }
 
-export function formatSessionOption(session: { dateStart: string | null; location: string; name: string }) {
-  return `${session.location} · ${session.name}`;
+export function formatSessionOption(session: { sessionKey: number; location: string; name: string }) {
+  const place = session.location.trim();
+  const name = session.name.trim();
+  if (place && name) return `${place} · ${name}`;
+  if (place || name) return place || name;
+  return `Session ${session.sessionKey}`;
+}
+
+function driverOptionLabel(row: { driverNumber: number; acronym: string }) {
+  return row.acronym || String(row.driverNumber);
 }

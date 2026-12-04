@@ -185,7 +185,28 @@ docker compose run --rm db-init seed
 
 `make live-stack` is the same compose command. `make batch` adds Airflow, which asks for another 2 GB and is the piece to leave off a 4 GB VPS.
 
-The dashboard listens on `127.0.0.1:3000`. Server-side fetches inside the web container use `PITWALL_API_URL=http://api:4000`. The browser calls same-origin `/pitwall-api/...`, including `EventSource` on `/pitwall-api/v1/sessions/:sessionKey/stream`. Point the public HTTPS vhost at port 3000 only. The stream response sets `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform`.
+The dashboard listens on `127.0.0.1:3000`. Server-side fetches inside the web container use `PITWALL_API_URL=http://api:4000`. The browser calls same-origin `/pitwall-api/...`, including `EventSource` on `/pitwall-api/v1/sessions/:sessionKey/stream`. Point the public HTTPS vhost at port 3000 only. The stream response sets `Content-Encoding: identity`, `X-Accel-Buffering: no`, and `Cache-Control: no-cache, no-transform`. The dashboard does not gzip responses: a compressed SSE body sits in the proxy buffer and the tower updates in bursts.
+
+A home PC that publishes into the VPS broker over an SSH tunnel must use `REDPANDA_BROKERS=127.0.0.1:19092`. `localhost` makes librdkafka dial `::1` first, and an IPv4 tunnel never answers there. The Kafka client also sets `broker.address.family=v4`.
+
+`docker compose run --rm db-init seed` loads the frozen captures and `fixtures/golden/telemetry_downsampled.parquet` into `car_telemetry`.
+
+### Traefik
+
+Flush the stream instead of buffering it, and do not compress `text/event-stream` (the identity encoding already opts out):
+
+```yaml
+http:
+  services:
+    pitwall:
+      loadBalancer:
+        responseForwarding:
+          flushInterval: 100ms
+        servers:
+          - url: http://127.0.0.1:3000
+```
+
+Rebuild `api`, `web`, and `live-consumer` when those services change. Rebuild `live-signalr` only when that profile runs on the VPS. The producer on the home PC is a separate checkout: it needs the current `pitwall live signalr` for negotiate and the driver-list merge, and it is not the VPS image. Re-run `docker compose run --rm db-init seed` when an existing volume should pick up the telemetry fixture.
 
 Env keys: `BIND_ADDR`, `POSTGRES_PASSWORD`, `CLICKHOUSE_PASSWORD`, `POSTGRES_DSN` (same password, for host tools), `F1TV_SUBSCRIPTION_TOKEN`, `PITWALL_SEASON`, `API_PORT`, `WEB_PORT`, `POSTGRES_PORT`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_NATIVE_PORT`, `REDPANDA_PORT`, `AIRFLOW_PORT`.
 

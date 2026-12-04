@@ -32,9 +32,11 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
   const contentType = response.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
   headers.set("cache-control", "no-cache, no-transform");
-  // Caddy and Nginx buffer SSE unless the upstream response opts out.
+  // Caddy, Nginx, and Traefik buffer a gzip-encoded SSE body until the
+  // compression buffer fills. identity tells them not to compress this stream.
   if (stream) {
     if (!contentType) headers.set("content-type", "text/event-stream");
+    headers.set("content-encoding", "identity");
     headers.set("x-accel-buffering", "no");
     headers.set("connection", "keep-alive");
   }

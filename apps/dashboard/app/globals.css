@@ -64,6 +64,14 @@ button, input, select { font: inherit; color: inherit; }
   height: 28px;
   padding: 0 8px;
   min-width: 0;
+  /* The page is color-scheme: dark. Native popups then paint option text the
+     same colour as the menu, so every combo looks empty. A light popup keeps
+     the labels readable; the closed control stays on the dark command bar. */
+  color-scheme: light;
+}
+select option {
+  background-color: #f4f1e4;
+  color: #14160f;
 }
 .field select { width: 100%; color: var(--ink); letter-spacing: 0; text-transform: none; font-size: 13px; }
 .field select:hover, .finder:hover, .mini select:hover { border-color: var(--muted); }
@@ -202,7 +210,7 @@ tr.is-ahead td, tr.is-behind td, tr.is-compare td { background: color-mix(in srg
 .tyre small { color: var(--muted); }
 
 .finder { width: 88px; font-size: 12px; letter-spacing: 0; text-transform: none; }
-.mini select { width: 64px; height: 24px; font-size: 12px; }
+.mini select { width: 72px; height: 24px; font-size: 12px; color: var(--ink); background: var(--bg); }
 .compare-field { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
 .compare-field select { text-transform: none; letter-spacing: 0; color: var(--ink); font-size: 12px; }
 .focus-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; }

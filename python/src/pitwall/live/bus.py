@@ -28,10 +28,15 @@ class KafkaBus:
     def __init__(self, brokers: str) -> None:
         self.brokers = brokers
 
+    def _config(self, **extra: Any) -> dict[str, Any]:
+        # librdkafka resolves `localhost` to ::1 first. An IPv4-only SSH tunnel
+        # then fails before it ever tries 127.0.0.1. Force IPv4.
+        return {"bootstrap.servers": self.brokers, "broker.address.family": "v4", **extra}
+
     def publish(self, topic: str, messages: list[dict[str, Any]]) -> int:
         from confluent_kafka import Producer
 
-        producer = Producer({"bootstrap.servers": self.brokers, "client.id": "pitwall-replay"})
+        producer = Producer(self._config(**{"client.id": "pitwall-replay"}))
         for message in messages:
             producer.produce(
                 topic,
@@ -47,12 +52,13 @@ class KafkaBus:
         from confluent_kafka import Consumer
 
         consumer = Consumer(
-            {
-                "bootstrap.servers": self.brokers,
-                "group.id": f"pitwall-live-{uuid4().hex[:8]}",
-                "auto.offset.reset": "earliest",
-                "enable.auto.commit": False,
-            }
+            self._config(
+                **{
+                    "group.id": f"pitwall-live-{uuid4().hex[:8]}",
+                    "auto.offset.reset": "earliest",
+                    "enable.auto.commit": False,
+                },
+            )
         )
         consumer.subscribe([topic])
         collected: list[dict[str, Any]] = []
@@ -98,13 +104,14 @@ class KafkaBus:
         from confluent_kafka import Consumer, KafkaError
 
         consumer = Consumer(
-            {
-                "bootstrap.servers": self.brokers,
-                "group.id": group_id,
-                "auto.offset.reset": "earliest",
-                "enable.auto.commit": False,
-                "session.timeout.ms": 10000,
-            }
+            self._config(
+                **{
+                    "group.id": group_id,
+                    "auto.offset.reset": "earliest",
+                    "enable.auto.commit": False,
+                    "session.timeout.ms": 10000,
+                },
+            )
         )
         consumer.subscribe(topics)
         handled = 0

@@ -180,6 +180,87 @@ def test_protocol_frames_and_topic_gating() -> None:
     assert frames[1]["target"] == "Subscribe"
 
 
+def test_driver_list_delta_keeps_the_name_and_a_list_before_session_info_is_flushed() -> None:
+    recorded = _frames()
+    mirror = LiveTimingMirror()
+    mirror.apply(recorded["snapshot"])
+    delta = mirror.apply(
+        {"type": 1, "target": "feed", "arguments": ["DriverList", {"1": {"Line": 3}}, ""]}
+    )
+    driver = next(row for row in delta if row["topic"] == "v1/drivers" and row["driver_number"] == 1)
+    assert driver["name_acronym"] == "VER"
+    assert driver["full_name"] == "Max VERSTAPPEN"
+    assert driver["team_colour"] == "3671C6"
+
+    early = LiveTimingMirror()
+    dropped = early.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "DriverList",
+                {
+                    "43": {
+                        "RacingNumber": "43",
+                        "FullName": "Franco COLAPINTO",
+                        "Tla": "COL",
+                        "TeamName": "Alpine",
+                        "TeamColour": "FF87BC",
+                        "BroadcastName": "F COLAPINTO",
+                    }
+                },
+                "",
+            ],
+        }
+    )
+    assert dropped == []
+    assert early.session_key == 0
+    flushed = early.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "SessionInfo",
+                {
+                    "Key": 11430,
+                    "Name": "Practice 2",
+                    "Type": "Practice",
+                    "StartDate": "2026-12-04T10:00:00Z",
+                    "Meeting": {
+                        "Key": 1266,
+                        "Location": "Yas Island",
+                        "Country": {"Name": "Abu Dhabi", "Code": "ARE"},
+                        "Circuit": {"ShortName": "Yas Marina"},
+                    },
+                },
+                "2026-12-04T10:00:01Z",
+            ],
+        }
+    )
+    named = next(row for row in flushed if row["topic"] == "v1/drivers")
+    assert named["session_key"] == 11430
+    assert named["driver_number"] == 43
+    assert named["name_acronym"] == "COL"
+    assert named["full_name"] == "Franco COLAPINTO"
+
+
+def test_negotiate_continues_when_options_returns_405_and_reads_the_post_cookie() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "OPTIONS":
+            return httpx.Response(405)
+        assert "cookie" not in {key.lower() for key in request.headers}
+        return httpx.Response(
+            200,
+            json={"connectionToken": "conn-405"},
+            headers={"set-cookie": "AWSALBCORS=from-post; Path=/"},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        connection, cookie = negotiate(client, "https://livetiming.formula1.com/signalrcore", None)
+    assert connection == "conn-405"
+    assert cookie == "from-post"
+
+
 def test_negotiate_sends_the_sticky_cookie_and_optional_bearer_token() -> None:
     seen: list[httpx.Request] = []
 

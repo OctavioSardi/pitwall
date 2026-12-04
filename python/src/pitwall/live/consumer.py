@@ -12,13 +12,19 @@ from pitwall.live.topics import kafka_topics
 from pitwall.util import parse_datetime
 
 
-def project_batch(messages: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def project_batch(
+    messages: list[dict[str, Any]],
+    state: dict[tuple[int, int, int], dict[str, Any]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     """Split one consumer batch into idempotent table rows.
 
     Position and interval history go to `live_messages` and the OpenF1 tables.
     The merged per-car row goes to `live_timing_state` so a position update
-    cannot blank the last gap.
+    cannot blank the last gap. Pass the same `state` across batches. A fresh
+    dict each batch would publish a position-only row and wipe the last gap.
     """
+    if state is None:
+        state = empty_timing_state()
     tables: dict[str, list[dict[str, Any]]] = {
         "live_messages": [],
         "openf1_positions": [],
@@ -34,7 +40,6 @@ def project_batch(messages: list[dict[str, Any]]) -> dict[str, list[dict[str, An
         "openf1_sessions": [],
         "car_telemetry": [],
     }
-    state = empty_timing_state()
     feeds: dict[int, dict[str, Any]] = {}
     for message in messages:
         topic = message.get("topic") or ""
@@ -67,24 +72,57 @@ def project_batch(messages: list[dict[str, Any]]) -> dict[str, list[dict[str, An
     return tables
 
 
-def write_batch(settings: Settings, messages: list[dict[str, Any]]) -> int:
+def write_batch(
+    settings: Settings,
+    messages: list[dict[str, Any]],
+    state: dict[tuple[int, int, int], dict[str, Any]] | None = None,
+) -> int:
     client = ch.connect(settings)
-    tables = project_batch(messages)
+    tables = project_batch(messages, state=state)
     written = 0
     for name, rows in tables.items():
         written += ch.insert_rows(client, name, rows)
     return written
 
 
+def hydrate_timing_state(client: Any) -> dict[tuple[int, int, int], dict[str, Any]]:
+    """Reload the merged tower so a restart does not blank gaps on the next batch."""
+    result = client.query(
+        """
+        SELECT session_key, generation, driver_number, position,
+               gap_to_leader, interval, date
+        FROM live_timing_state FINAL
+        """
+    )
+    state = empty_timing_state()
+    for session_key, generation, driver_number, position, gap, interval, stamp in result.result_rows:
+        if stamp is None:
+            continue
+        key = (int(session_key), int(generation), int(driver_number))
+        state[key] = {
+            "session_key": int(session_key),
+            "generation": int(generation),
+            "driver_number": int(driver_number),
+            "position": int(position) if position is not None else None,
+            "gap_to_leader": gap,
+            "interval": interval,
+            "position_date": stamp,
+            "interval_date": stamp,
+            "date": stamp,
+        }
+    return state
+
+
 def consume(settings: Settings, *, until_idle: float | None = None) -> int:
     """Long-running consumer. Commits the group offset after each successful insert."""
     client = ch.connect(settings)
     ch.init_schema(client)
+    state = hydrate_timing_state(client)
     total = 0
 
     def handler(batch: list[dict[str, Any]]) -> None:
         nonlocal total
-        total += write_batch(settings, batch)
+        total += write_batch(settings, batch, state=state)
 
     KafkaBus(settings.redpanda_brokers).consume_committed(
         kafka_topics(),

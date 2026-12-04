@@ -218,33 +218,43 @@ export function Workbench() {
   useEffect(() => {
     if (sessionKey === null) return;
     let stop = false;
-    void getJson<{ drivers: StrategyDriver[] }>(`/v1/sessions/${sessionKey}/strategy`)
-      .then((body) => {
-        if (!stop) setStrategy(body.drivers);
-      })
-      .catch(() => {
-        if (!stop) setStrategy([]);
-      });
+    let timer: number | undefined;
+    const pull = () => {
+      void getJson<{ drivers: StrategyDriver[] }>(`/v1/sessions/${sessionKey}/strategy`)
+        .then((body) => {
+          if (!stop) setStrategy(body.drivers);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const mode = snapshot?.timing.mode;
+    if (mode === "LIVE" || mode === "REPLAY") timer = window.setInterval(pull, 5000);
     return () => {
       stop = true;
+      if (timer) window.clearInterval(timer);
     };
-  }, [sessionKey]);
+  }, [sessionKey, snapshot?.timing.mode]);
 
   useEffect(() => {
     if (sessionKey === null) return;
     let stop = false;
+    let timer: number | undefined;
     const query = driverA && driverB ? `?driverNumber=${driverA}&compareTo=${driverB}` : "";
-    void getJson<{ drivers: TelemetryDriver[] }>(`/v1/sessions/${sessionKey}/telemetry${query}`)
-      .then((body) => {
-        if (!stop) setTelemetry(body.drivers);
-      })
-      .catch(() => {
-        if (!stop) setTelemetry([]);
-      });
+    const pull = () => {
+      void getJson<{ drivers: TelemetryDriver[] }>(`/v1/sessions/${sessionKey}/telemetry${query}`)
+        .then((body) => {
+          if (!stop) setTelemetry(body.drivers);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const mode = snapshot?.timing.mode;
+    if (mode === "LIVE" || mode === "REPLAY") timer = window.setInterval(pull, 1000);
     return () => {
       stop = true;
+      if (timer) window.clearInterval(timer);
     };
-  }, [sessionKey, driverA, driverB]);
+  }, [sessionKey, driverA, driverB, snapshot?.timing.mode]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -336,7 +346,11 @@ export function Workbench() {
       })),
     );
     setLayout((current) => (sameLayout(current, cleaned) ? current : cleaned));
-    setOverrides((existing) => ({ ...existing, [preset]: { visible, layout: cleaned } }));
+    setOverrides((existing) => {
+      const stored = existing[preset];
+      if (stored && sameIds(stored.visible, visible) && sameLayout(stored.layout, cleaned)) return existing;
+      return { ...existing, [preset]: { visible, layout: cleaned } };
+    });
   }, [preset, visible]);
 
   const rowHeight = useMemo(() => {

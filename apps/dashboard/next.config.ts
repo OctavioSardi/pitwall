@@ -4,6 +4,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Gzip holds SSE frames until the buffer fills, so live snapshots arrive in a lump.
+  // Traefik in front of the VPS can compress ordinary pages.
+  compress: false,
   outputFileTracingRoot: path.join(path.dirname(fileURLToPath(import.meta.url)), "../.."),
   async headers() {
     return [
