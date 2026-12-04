@@ -26,6 +26,7 @@ _REQUIRED_TIMESTAMPS: dict[str, frozenset[str]] = {
     "live_feed": frozenset({"updated_at"}),
     "live_timing_state": frozenset({"date"}),
     "car_telemetry": frozenset({"date"}),
+    "live_car_position": frozenset({"date"}),
 }
 
 
@@ -60,6 +61,7 @@ def init_schema(client: Any, *, kafka_engine: bool = False, broker: str = "", to
     # ClickHouse Date starts in 1970. 1950 races need Date32, including databases
     # created before this column type was corrected.
     client.command("ALTER TABLE races MODIFY COLUMN date Date32")
+    client.command("ALTER TABLE car_telemetry ADD COLUMN IF NOT EXISTS z Nullable(Float64)")
     if kafka_engine:
         rendered = (
             sql_text("clickhouse_kafka.sql")

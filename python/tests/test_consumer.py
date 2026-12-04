@@ -41,6 +41,59 @@ def test_timing_state_survives_a_position_only_follow_up_batch() -> None:
     assert row["interval"] == "+0.400"
 
 
+def test_a_car_data_row_does_not_clear_the_latest_position() -> None:
+    positions: dict = {}
+    first = project_batch(
+        [
+            {
+                "topic": "v1/telemetry",
+                "session_key": 11430,
+                "driver_number": 43,
+                "date": "2026-12-04T10:00:01Z",
+                "x": 12.5,
+                "y": -4.25,
+                "z": 1.5,
+            }
+        ],
+        positions=positions,
+    )
+    assert first["live_car_position"][0]["x"] == 12.5
+    second = project_batch(
+        [
+            {
+                "topic": "v1/telemetry",
+                "session_key": 11430,
+                "driver_number": 43,
+                "date": "2026-12-04T10:00:02Z",
+                "speed": 280,
+                "x": None,
+                "y": None,
+                "z": None,
+            }
+        ],
+        positions=positions,
+    )
+    assert second["live_car_position"] == []
+    assert positions[(11430, 43)]["x"] == 12.5
+    assert positions[(11430, 43)]["z"] == 1.5
+    older = project_batch(
+        [
+            {
+                "topic": "v1/telemetry",
+                "session_key": 11430,
+                "driver_number": 43,
+                "date": "2026-12-04T10:00:00Z",
+                "x": 1,
+                "y": 1,
+                "z": 0,
+            }
+        ],
+        positions=positions,
+    )
+    assert older["live_car_position"] == []
+    assert positions[(11430, 43)]["x"] == 12.5
+
+
 def test_seed_tables_load_the_telemetry_parquet() -> None:
     tables = seed_tables()
     rows = tables["car_telemetry"]

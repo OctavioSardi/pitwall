@@ -534,6 +534,7 @@ def _car_data(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[st
                         "drs": _number(sample.get("drs")) or 0,
                         "x": None,
                         "y": None,
+                        "z": None,
                     },
                 )
             )
@@ -550,6 +551,10 @@ def _position_z(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[
         for number, entry in entries.items():
             if not isinstance(entry, dict):
                 continue
+            x = _coord(entry.get("X"))
+            y = _coord(entry.get("Y"))
+            if x is None or y is None:
+                continue
             events.append(
                 _emit(
                     "v1/telemetry",
@@ -565,8 +570,9 @@ def _position_z(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[
                         "n_gear": None,
                         "rpm": None,
                         "drs": None,
-                        "x": _number(entry.get("X")),
-                        "y": _number(entry.get("Y")),
+                        "x": x,
+                        "y": y,
+                        "z": _coord(entry.get("Z")),
                     },
                 )
             )
@@ -639,6 +645,16 @@ def _number(value: Any) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _coord(value: Any) -> float | None:
+    """World coordinate. Missing values stay missing so a partial packet cannot land at the origin."""
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _float(value: Any) -> float | None:

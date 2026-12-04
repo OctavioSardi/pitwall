@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { TEAM_COLORS } from "../lib/api";
 import { StintChart, TelemetryChart, type Channel } from "./charts";
+import { TrackMap } from "./track-map";
 import {
   battleFor,
   formatGap,
@@ -11,7 +12,7 @@ import {
   mentionsDriver,
   teamHex,
 } from "../lib/format";
-import type { RaceMessage, RaceResultRow, StandingRow, StrategyDriver, TelemetryDriver, TimingRow } from "../lib/types";
+import type { RaceMessage, RaceResultRow, StandingRow, StrategyDriver, TelemetryDriver, TimingRow, TrackMap as TrackMapData } from "../lib/types";
 
 export function Grip({ locked }: { locked: boolean }) {
   return (
@@ -319,6 +320,38 @@ export function StintsPanel({
       <PanelHead title="Stints" locked={locked} />
       <div className="panel-body bare">
         <StintChart drivers={drivers} focus={focus} compare={compare} onFocus={onFocus} />
+      </div>
+    </>
+  );
+}
+
+export function TrackPanel({
+  rows,
+  track,
+  focus,
+  locked,
+  onFocus,
+}: {
+  rows: TimingRow[];
+  track: TrackMapData;
+  focus: number | null;
+  locked: boolean;
+  onFocus: (driverNumber: number) => void;
+}) {
+  const byNumber = new Map(rows.map((row) => [row.driverNumber, row]));
+  const cars = track.cars.map((car) => {
+    const row = byNumber.get(car.driverNumber);
+    return {
+      ...car,
+      acronym: row?.acronym || String(car.driverNumber),
+      teamColour: row?.teamColour || "",
+    };
+  });
+  return (
+    <>
+      <PanelHead title="Track" meta={track.source === "gps" ? "GPS" : cars.length ? "Derived" : undefined} locked={locked} />
+      <div className="panel-body bare chart-body">
+        <TrackMap outline={track.outline} cars={cars} focus={focus} onFocus={onFocus} />
       </div>
     </>
   );

@@ -26,6 +26,7 @@ import type {
 import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
 import { pickTelemetryDrivers } from "./telemetry.js";
+import { buildTrackMap, marinaOutline } from "./track.js";
 import type { PitwallStore } from "./types.js";
 
 interface Catalog {
@@ -277,7 +278,15 @@ export class FixtureStore implements PitwallStore {
       this.raceControl(sessionKey),
       this.weather(sessionKey),
     ]);
-    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather };
+    const track = buildTrackMap({
+      rows: timing.rows.map((row) => ({
+        driverNumber: row.driverNumber,
+        position: row.position,
+        gapToLeader: row.gapToLeader,
+      })),
+      fallbackOutline: marinaOutline(),
+    });
+    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather, track };
   }
 
   private findSession(sessionKey: number): SessionResponse {

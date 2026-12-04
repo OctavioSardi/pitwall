@@ -46,10 +46,29 @@ export interface RaceMessage {
   message: string;
 }
 
+export interface TrackPoint {
+  x: number;
+  y: number;
+}
+
+export interface TrackCar {
+  driverNumber: number;
+  x: number;
+  y: number;
+  z: number | null;
+}
+
+export interface TrackMap {
+  outline: TrackPoint[];
+  cars: TrackCar[];
+  source: "gps" | "derived";
+}
+
 export interface Snapshot {
   mode: Timing["mode"];
   asOf: string | null;
   timing: Timing;
+  track: TrackMap;
   raceControl: {
     trackStatus: string;
     trackMessage: string | null;

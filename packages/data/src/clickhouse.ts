@@ -26,6 +26,7 @@ import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
 import { pickCurrentSession, type SessionCandidate } from "./session.js";
 import { fillMissingDistance, pickTelemetryDrivers, thinSamples } from "./telemetry.js";
+import { buildTrackMap, outlineFromSamples, type TrackFix, type TrackPoint } from "./track.js";
 import type { PitwallStore } from "./types.js";
 
 export interface ClickHouseConfig {
@@ -47,6 +48,7 @@ export class ClickHouseStore implements PitwallStore {
   readonly source = "clickhouse";
   private readonly client: ClickHouseClient;
   private readonly timingCache = new Map<number, { at: number; value?: TimingResponse; pending?: Promise<TimingResponse> }>();
+  private readonly outlineCache = new Map<number, { at: number; outline: TrackPoint[] }>();
 
   constructor(config: ClickHouseConfig) {
     this.client = createClient({
@@ -627,12 +629,87 @@ export class ClickHouseStore implements PitwallStore {
   }
 
   async snapshot(sessionKey: number): Promise<SnapshotResponse> {
-    const [timing, raceControl, weather] = await Promise.all([
+    const [timing, raceControl, weather, outline, fixes] = await Promise.all([
       this.timing(sessionKey),
       this.raceControl(sessionKey),
       this.weather(sessionKey),
+      this.trackOutline(sessionKey),
+      this.trackFixes(sessionKey),
     ]);
-    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather };
+    const track = buildTrackMap({
+      fixes,
+      rows: timing.rows.map((row) => ({
+        driverNumber: row.driverNumber,
+        position: row.position,
+        gapToLeader: row.gapToLeader,
+      })),
+      fallbackOutline: outline,
+    });
+    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather, track };
+  }
+
+  private async trackOutline(sessionKey: number): Promise<TrackPoint[]> {
+    const cached = this.outlineCache.get(sessionKey);
+    if (cached && Date.now() - cached.at < 8000) return cached.outline;
+    const rows =
+      (await this.tryQuery<{ x: number; y: number; driver_number: number }>(
+        `SELECT driver_number, x, y
+         FROM (
+           SELECT driver_number, x, y, date
+           FROM car_telemetry
+           WHERE session_key = {sessionKey:UInt32}
+             AND x IS NOT NULL AND y IS NOT NULL
+             AND driver_number = (
+               SELECT driver_number
+               FROM car_telemetry
+               WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL AND y IS NOT NULL
+               GROUP BY driver_number
+               ORDER BY count() DESC
+               LIMIT 1
+             )
+             AND date >= (
+               SELECT ifNull(max(date), toDateTime64(0, 3, 'UTC')) - INTERVAL 3 MINUTE
+               FROM car_telemetry
+               WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL
+             )
+           ORDER BY date DESC
+           LIMIT 900
+         )
+         ORDER BY date`,
+        { sessionKey },
+      )) ?? [];
+    const outline = outlineFromSamples(rows.map((row) => ({ driverNumber: num(row.driver_number), x: num(row.x), y: num(row.y) })));
+    this.outlineCache.set(sessionKey, { at: Date.now(), outline });
+    return outline;
+  }
+
+  private async trackFixes(sessionKey: number): Promise<TrackFix[]> {
+    const live = await this.tryQuery<Record<string, unknown>>(
+      `SELECT driver_number, x, y, z
+       FROM live_car_position FINAL
+       WHERE session_key = {sessionKey:UInt32}`,
+      { sessionKey },
+    );
+    const rows = live?.length
+      ? live
+      : ((await this.tryQuery<Record<string, unknown>>(
+          `SELECT driver_number,
+                  argMax(x, date) AS x,
+                  argMax(y, date) AS y,
+                  argMax(z, date) AS z
+           FROM car_telemetry
+           WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL AND y IS NOT NULL
+           GROUP BY driver_number`,
+          { sessionKey },
+        )) ?? []);
+    return rows
+      .map((row) => ({
+        driverNumber: num(row.driver_number),
+        x: num(row.x),
+        y: num(row.y),
+        z: numOrNull(row.z),
+      }))
+      .filter((row) => Number.isFinite(row.x) && Number.isFinite(row.y));
   }
 
   private async drivers(sessionKey: number) {

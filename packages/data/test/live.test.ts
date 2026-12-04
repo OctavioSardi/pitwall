@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pickCurrentSession } from "../src/session.ts";
 import { fillMissingDistance } from "../src/telemetry.ts";
+import { buildTrackMap, marinaOutline, outlineFromSamples } from "../src/track.ts";
 
 describe("pickCurrentSession", () => {
   it("prefers a live session over a later key that merely has older data", () => {
@@ -23,6 +24,44 @@ describe("pickCurrentSession", () => {
 
   it("returns null when every candidate is an empty calendar row", () => {
     expect(pickCurrentSession([{ sessionKey: 13000, live: false, latestMs: 0 }])).toBeNull();
+  });
+});
+
+describe("buildTrackMap", () => {
+  it("draws the fixture lap and parks the leader on it ahead of a car with a gap", () => {
+    const outline = marinaOutline();
+    const map = buildTrackMap({
+      rows: [
+        { driverNumber: 55, position: 1, gapToLeader: "0.0" },
+        { driverNumber: 43, position: 8, gapToLeader: "+12.5" },
+      ],
+      fallbackOutline: outline,
+    });
+    expect(map.source).toBe("derived");
+    expect(map.outline.length).toBeGreaterThan(20);
+    expect(map.cars).toHaveLength(2);
+    const leader = map.cars.find((car) => car.driverNumber === 55);
+    const behind = map.cars.find((car) => car.driverNumber === 43);
+    expect(leader && behind).toBeTruthy();
+    const leaderGap = Math.hypot((leader?.x ?? 0) - outline[0]!.x, (leader?.y ?? 0) - outline[0]!.y);
+    const behindGap = Math.hypot((behind?.x ?? 0) - outline[0]!.x, (behind?.y ?? 0) - outline[0]!.y);
+    expect(leaderGap).toBeLessThan(30);
+    expect(behindGap).toBeGreaterThan(leaderGap);
+  });
+
+  it("keeps a GPS fix and ignores samples that are not a lap", () => {
+    const map = buildTrackMap({
+      samples: [
+        { driverNumber: 1, x: 0, y: 0 },
+        { driverNumber: 1, x: 1, y: 0 },
+      ],
+      fixes: [{ driverNumber: 43, x: 10, y: 20, z: 3 }],
+      rows: [{ driverNumber: 43, position: 1, gapToLeader: "0" }],
+      fallbackOutline: marinaOutline(),
+    });
+    expect(map.source).toBe("gps");
+    expect(map.cars[0]).toMatchObject({ driverNumber: 43, x: 10, y: 20, z: 3 });
+    expect(outlineFromSamples([{ driverNumber: 1, x: 0, y: 0 }])).toEqual([]);
   });
 });
 

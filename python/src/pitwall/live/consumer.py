@@ -15,6 +15,7 @@ from pitwall.util import parse_datetime
 def project_batch(
     messages: list[dict[str, Any]],
     state: dict[tuple[int, int, int], dict[str, Any]] | None = None,
+    positions: dict[tuple[int, int], dict[str, Any]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Split one consumer batch into idempotent table rows.
 
@@ -25,6 +26,9 @@ def project_batch(
     """
     if state is None:
         state = empty_timing_state()
+    if positions is None:
+        positions = {}
+    moved: list[dict[str, Any]] = []
     tables: dict[str, list[dict[str, Any]]] = {
         "live_messages": [],
         "openf1_positions": [],
@@ -39,6 +43,7 @@ def project_batch(
         "openf1_drivers": [],
         "openf1_sessions": [],
         "car_telemetry": [],
+        "live_car_position": [],
     }
     feeds: dict[int, dict[str, Any]] = {}
     for message in messages:
@@ -64,11 +69,15 @@ def project_batch(
             tables["openf1_sessions"].append(_session_row(message))
         elif topic == "v1/telemetry":
             tables["car_telemetry"].append(_telemetry_row(message))
+            located = _note_position(positions, message)
+            if located is not None:
+                moved.append(located)
         elif topic == "v1/feed":
             _note_feed(feeds, message)
     tables["live_messages"] = _envelope_rows(tables["live_messages"])
     tables["live_timing_state"] = timing_rows(state)
     tables["live_feed"] = list(feeds.values())
+    tables["live_car_position"] = moved
     return tables
 
 
@@ -76,9 +85,10 @@ def write_batch(
     settings: Settings,
     messages: list[dict[str, Any]],
     state: dict[tuple[int, int, int], dict[str, Any]] | None = None,
+    positions: dict[tuple[int, int], dict[str, Any]] | None = None,
 ) -> int:
     client = ch.connect(settings)
-    tables = project_batch(messages, state=state)
+    tables = project_batch(messages, state=state, positions=positions)
     written = 0
     for name, rows in tables.items():
         written += ch.insert_rows(client, name, rows)
@@ -118,11 +128,12 @@ def consume(settings: Settings, *, until_idle: float | None = None) -> int:
     client = ch.connect(settings)
     ch.init_schema(client)
     state = hydrate_timing_state(client)
+    positions = hydrate_car_positions(client)
     total = 0
 
     def handler(batch: list[dict[str, Any]]) -> None:
         nonlocal total
-        total += write_batch(settings, batch, state=state)
+        total += write_batch(settings, batch, state=state, positions=positions)
 
     KafkaBus(settings.redpanda_brokers).consume_committed(
         kafka_topics(),
@@ -284,6 +295,56 @@ def _session_row(message: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def hydrate_car_positions(client: Any) -> dict[tuple[int, int], dict[str, Any]]:
+    """Latest X/Y/Z per car, so an older Position.z sample cannot rewind the map after a restart."""
+    result = client.query(
+        """
+        SELECT session_key, driver_number, x, y, z, date
+        FROM live_car_position FINAL
+        """
+    )
+    positions: dict[tuple[int, int], dict[str, Any]] = {}
+    for session_key, driver_number, x, y, z, stamp in result.result_rows:
+        if stamp is None or x is None or y is None:
+            continue
+        key = (int(session_key), int(driver_number))
+        positions[key] = {
+            "session_key": key[0],
+            "driver_number": key[1],
+            "date": stamp,
+            "x": float(x),
+            "y": float(y),
+            "z": float(z) if z is not None else None,
+        }
+    return positions
+
+
+def _note_position(
+    positions: dict[tuple[int, int], dict[str, Any]], message: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Keep the newest Position.z sample. A car-data row has no coordinates and must not clear the dot."""
+    if message.get("x") is None or message.get("y") is None:
+        return None
+    stamp = parse_datetime(message.get("date"))
+    if stamp is None or message.get("session_key") is None or message.get("driver_number") is None:
+        return None
+    key = (int(message["session_key"]), int(message["driver_number"]))
+    current = positions.get(key)
+    if current is not None and current["date"] >= stamp:
+        return None
+    z = message.get("z")
+    row = {
+        "session_key": key[0],
+        "driver_number": key[1],
+        "date": stamp,
+        "x": float(message["x"]),
+        "y": float(message["y"]),
+        "z": float(z) if z is not None else None,
+    }
+    positions[key] = row
+    return row
+
+
 def _telemetry_row(message: dict[str, Any]) -> dict[str, Any]:
     return {
         "session_key": int(message["session_key"]),
@@ -298,6 +359,7 @@ def _telemetry_row(message: dict[str, Any]) -> dict[str, Any]:
         "drs": message.get("drs"),
         "x": message.get("x"),
         "y": message.get("y"),
+        "z": message.get("z"),
     }
 
 

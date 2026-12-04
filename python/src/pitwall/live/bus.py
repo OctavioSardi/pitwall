@@ -91,7 +91,7 @@ class KafkaBus:
         group_id: str,
         until_idle: float | None = None,
         batch_size: int = 200,
-        flush_seconds: float = 0.8,
+        flush_seconds: float = 0.25,
     ) -> int:
         """Read with a stable consumer group and commit only after `handler` returns.
 

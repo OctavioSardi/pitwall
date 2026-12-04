@@ -29,7 +29,7 @@ import {
   type PresetId,
 } from "../lib/presets";
 import type { SessionOption, Snapshot, StrategyDriver, TelemetryDriver, TimingRow } from "../lib/types";
-import { ControlPanel, FocusPanel, StandingsPanel, StintsPanel, TelemetryPanel, TimingPanel, formatSessionOption } from "./panels";
+import { ControlPanel, FocusPanel, StandingsPanel, StintsPanel, TelemetryPanel, TimingPanel, TrackPanel, formatSessionOption } from "./panels";
 
 const MARGIN = 6;
 const PAD = 6;
@@ -407,6 +407,17 @@ export function Workbench() {
     if (id === "control") return <ControlPanel messages={snapshot?.raceControl.messages ?? []} locked={locked} />;
     if (id === "stints") {
       return <StintsPanel drivers={strategy} focus={focus} compare={driverB} locked={locked} onFocus={focusDriver} />;
+    }
+    if (id === "track") {
+      return (
+        <TrackPanel
+          rows={rows}
+          track={snapshot?.track ?? { outline: [], cars: [], source: "derived" }}
+          focus={focus}
+          locked={locked}
+          onFocus={focusDriver}
+        />
+      );
     }
     if (id === "telemetry") {
       return (

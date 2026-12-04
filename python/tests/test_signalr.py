@@ -106,6 +106,39 @@ def test_recorded_z_frames_decode_car_data_and_position() -> None:
     assert gps[0]["y"] == 67890
 
 
+def test_position_z_keeps_xyz_and_skips_a_car_with_no_coordinates() -> None:
+    mirror = LiveTimingMirror()
+    mirror.session_key = 11430
+    mirror.meeting_key = 1266
+    rows = mirror.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "Position.z",
+                {
+                    "Position": [
+                        {
+                            "Timestamp": "2026-12-04T10:00:00.100Z",
+                            "Entries": {
+                                "43": {"X": 12.5, "Y": -4.25, "Z": 1.5},
+                                "1": {"Status": "OffTrack"},
+                            },
+                        }
+                    ]
+                },
+                "",
+            ],
+        }
+    )
+    assert len(rows) == 1
+    assert rows[0]["driver_number"] == 43
+    assert rows[0]["x"] == 12.5
+    assert rows[0]["y"] == -4.25
+    assert rows[0]["z"] == 1.5
+    assert rows[0]["topic"] == "v1/telemetry"
+
+
 def test_deep_merge_ignores_kf_and_keeps_unrelated_fields() -> None:
     merged = deep_merge(
         {"Lines": {"1": {"Position": "1", "LastLapTime": {"Value": "1:36.575"}}}},

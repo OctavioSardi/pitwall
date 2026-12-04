@@ -177,6 +177,15 @@ select option {
 .panel-body { flex: 1; min-height: 0; overflow: auto; }
 .panel-body.bare { overflow: hidden; display: flex; flex-direction: column; }
 .chart-body { flex: 1; }
+.track-map { width: 100%; height: 100%; display: block; }
+.track-line { fill: none; stroke: #3c4434; stroke-width: 10; stroke-linejoin: round; stroke-linecap: round; }
+.track-dot { cursor: pointer; }
+.track-label {
+  fill: var(--ink); font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
+  stroke: #12160f; stroke-width: 3px; paint-order: stroke;
+  font-family: var(--font-display), sans-serif;
+}
+.track-label.is-focus { fill: var(--signal); }
 .empty { margin: 10px; color: var(--muted); font-size: 13px; }
 .error-copy, .banner-error { color: #ffb4a8; }
 .banner-error { margin: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--heat) 55%, var(--line)); border-radius: 6px; }
