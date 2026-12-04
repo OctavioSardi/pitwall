@@ -29,7 +29,7 @@ import {
   type PresetId,
 } from "../lib/presets";
 import type { SessionOption, Snapshot, StrategyDriver, TelemetryDriver, TimingRow } from "../lib/types";
-import { ControlPanel, FocusPanel, StandingsPanel, StintsPanel, TelemetryPanel, TimingPanel, formatSessionOption } from "./panels";
+import { ControlPanel, FocusPanel, StandingsPanel, StintsPanel, TelemetryPanel, TimingPanel, TrackPanel, formatSessionOption } from "./panels";
 
 const MARGIN = 6;
 const PAD = 6;
@@ -218,33 +218,43 @@ export function Workbench() {
   useEffect(() => {
     if (sessionKey === null) return;
     let stop = false;
-    void getJson<{ drivers: StrategyDriver[] }>(`/v1/sessions/${sessionKey}/strategy`)
-      .then((body) => {
-        if (!stop) setStrategy(body.drivers);
-      })
-      .catch(() => {
-        if (!stop) setStrategy([]);
-      });
+    let timer: number | undefined;
+    const pull = () => {
+      void getJson<{ drivers: StrategyDriver[] }>(`/v1/sessions/${sessionKey}/strategy`)
+        .then((body) => {
+          if (!stop) setStrategy(body.drivers);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const mode = snapshot?.timing.mode;
+    if (mode === "LIVE" || mode === "REPLAY") timer = window.setInterval(pull, 5000);
     return () => {
       stop = true;
+      if (timer) window.clearInterval(timer);
     };
-  }, [sessionKey]);
+  }, [sessionKey, snapshot?.timing.mode]);
 
   useEffect(() => {
     if (sessionKey === null) return;
     let stop = false;
+    let timer: number | undefined;
     const query = driverA && driverB ? `?driverNumber=${driverA}&compareTo=${driverB}` : "";
-    void getJson<{ drivers: TelemetryDriver[] }>(`/v1/sessions/${sessionKey}/telemetry${query}`)
-      .then((body) => {
-        if (!stop) setTelemetry(body.drivers);
-      })
-      .catch(() => {
-        if (!stop) setTelemetry([]);
-      });
+    const pull = () => {
+      void getJson<{ drivers: TelemetryDriver[] }>(`/v1/sessions/${sessionKey}/telemetry${query}`)
+        .then((body) => {
+          if (!stop) setTelemetry(body.drivers);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const mode = snapshot?.timing.mode;
+    if (mode === "LIVE" || mode === "REPLAY") timer = window.setInterval(pull, 1000);
     return () => {
       stop = true;
+      if (timer) window.clearInterval(timer);
     };
-  }, [sessionKey, driverA, driverB]);
+  }, [sessionKey, driverA, driverB, snapshot?.timing.mode]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -336,7 +346,11 @@ export function Workbench() {
       })),
     );
     setLayout((current) => (sameLayout(current, cleaned) ? current : cleaned));
-    setOverrides((existing) => ({ ...existing, [preset]: { visible, layout: cleaned } }));
+    setOverrides((existing) => {
+      const stored = existing[preset];
+      if (stored && sameIds(stored.visible, visible) && sameLayout(stored.layout, cleaned)) return existing;
+      return { ...existing, [preset]: { visible, layout: cleaned } };
+    });
   }, [preset, visible]);
 
   const rowHeight = useMemo(() => {
@@ -393,6 +407,17 @@ export function Workbench() {
     if (id === "control") return <ControlPanel messages={snapshot?.raceControl.messages ?? []} locked={locked} />;
     if (id === "stints") {
       return <StintsPanel drivers={strategy} focus={focus} compare={driverB} locked={locked} onFocus={focusDriver} />;
+    }
+    if (id === "track") {
+      return (
+        <TrackPanel
+          rows={rows}
+          track={snapshot?.track ?? { outline: [], cars: [], source: "derived" }}
+          focus={focus}
+          locked={locked}
+          onFocus={focusDriver}
+        />
+      );
     }
     if (id === "telemetry") {
       return (

@@ -34,20 +34,27 @@ class NegotiateError(RuntimeError):
 
 
 def negotiate(client: httpx.Client, base_url: str, subscription_token: str | None) -> tuple[str, str]:
-    """OPTIONS for the sticky cookie, then POST negotiate. Returns token id and cookie."""
+    """POST negotiate and return the connection token plus the AWSALBCORS cookie.
+
+    livetiming.formula1.com answers OPTIONS with 405. That response must not
+    abort the handshake. The sticky cookie is taken from the POST, which is
+    the response that actually sets it. A successful OPTIONS cookie is only a
+    hint to send along with the POST.
+    """
     url = negotiate_request_url(base_url)
     headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, identity"}
     if subscription_token:
         headers["Authorization"] = f"Bearer {subscription_token}"
+    cookie = ""
     options = client.options(url, headers=headers)
-    options.raise_for_status()
-    cookie = options.cookies.get("AWSALBCORS", "")
+    if options.is_success:
+        cookie = options.cookies.get("AWSALBCORS", "")
     post_headers = dict(headers)
     if cookie:
         post_headers["Cookie"] = f"AWSALBCORS={cookie}"
     response = client.post(url, headers=post_headers)
     response.raise_for_status()
-    cookie = response.cookies.get("AWSALBCORS", cookie)
+    cookie = response.cookies.get("AWSALBCORS", "") or cookie
     if not cookie:
         raise NegotiateError("SignalR negotiate did not return an AWSALBCORS sticky cookie")
     body = response.json()

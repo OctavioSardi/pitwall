@@ -24,7 +24,9 @@ import type {
 } from "@pitwall/contracts";
 import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
-import { pickTelemetryDrivers } from "./telemetry.js";
+import { pickCurrentSession, type SessionCandidate } from "./session.js";
+import { fillMissingDistance, pickTelemetryDrivers, thinSamples } from "./telemetry.js";
+import { buildTrackMap, outlineFromSamples, type TrackFix, type TrackPoint } from "./track.js";
 import type { PitwallStore } from "./types.js";
 
 export interface ClickHouseConfig {
@@ -45,6 +47,8 @@ interface DriverRow {
 export class ClickHouseStore implements PitwallStore {
   readonly source = "clickhouse";
   private readonly client: ClickHouseClient;
+  private readonly timingCache = new Map<number, { at: number; value?: TimingResponse; pending?: Promise<TimingResponse> }>();
+  private readonly outlineCache = new Map<number, { at: number; outline: TrackPoint[] }>();
 
   constructor(config: ClickHouseConfig) {
     this.client = createClient({
@@ -209,12 +213,44 @@ export class ClickHouseStore implements PitwallStore {
   }
 
   async currentSession(): Promise<SessionStateResponse> {
-    const rows = await this.query<{ session_key: number }>(
-      "SELECT max(session_key) AS session_key FROM openf1_sessions FINAL",
+    const rows = await this.query<{ session_key: number; live: number; latest_ms: number }>(
+      `SELECT session_key, max(live) AS live, toUnixTimestamp64Milli(max(ts)) AS latest_ms
+       FROM (
+         SELECT session_key, 1 AS live, updated_at AS ts
+         FROM live_feed FINAL
+         WHERE mode IN ('signalr', 'mqtt', 'poll')
+           AND updated_at >= now() - INTERVAL 12 HOUR
+         UNION ALL
+         SELECT session_key, 0 AS live, max(date) AS ts FROM live_messages GROUP BY session_key
+         UNION ALL
+         SELECT session_key, 0 AS live, max(date) AS ts FROM openf1_positions GROUP BY session_key
+         UNION ALL
+         SELECT session_key, 0 AS live, max(date_start) AS ts
+         FROM openf1_laps
+         WHERE date_start IS NOT NULL
+         GROUP BY session_key
+         UNION ALL
+         SELECT session_key, 0 AS live, max(date) AS ts FROM car_telemetry GROUP BY session_key
+         UNION ALL
+         SELECT session_key, 0 AS live, max(date) AS ts FROM live_timing_state GROUP BY session_key
+       )
+       GROUP BY session_key`,
     );
-    const sessionKey = num(rows[0]?.session_key);
-    if (!sessionKey) throw new NotFoundError("No OpenF1 sessions loaded");
-    return this.sessionState(sessionKey);
+    const candidates: SessionCandidate[] = rows.map((row) => ({
+      sessionKey: num(row.session_key),
+      live: num(row.live) === 1,
+      latestMs: num(row.latest_ms),
+    }));
+    const sessionKey = pickCurrentSession(candidates);
+    if (sessionKey) return this.sessionState(sessionKey);
+    const fallback = await this.query<{ session_key: number }>(
+      `SELECT session_key FROM openf1_sessions FINAL
+       ORDER BY date_start DESC, session_key DESC
+       LIMIT 1`,
+    );
+    const key = num(fallback[0]?.session_key);
+    if (!key) throw new NotFoundError("No OpenF1 sessions loaded");
+    return this.sessionState(key);
   }
 
   async session(sessionKey: number) {
@@ -222,47 +258,46 @@ export class ClickHouseStore implements PitwallStore {
   }
 
   async timing(sessionKey: number): Promise<TimingResponse> {
-    const session = await this.loadSession(sessionKey);
-    const drivers = await this.drivers(sessionKey);
-    const liveCount = await this.query<{ n: string }>(
-      `SELECT count() AS n FROM live_messages FINAL
-       WHERE session_key = {sessionKey:UInt32} AND topic = 'v1/position'`,
-      { sessionKey },
-    );
-    const live = Number(liveCount[0]?.n ?? 0) > 0;
-    const positions = live
-      ? await this.query<Record<string, unknown>>(
-          `SELECT driver_number, position, toUnixTimestamp64Milli(date) AS date_ms
-           FROM live_messages FINAL
-           WHERE session_key = {sessionKey:UInt32} AND topic = 'v1/position'`,
-          { sessionKey },
-        )
-      : await this.query<Record<string, unknown>>(
-          `SELECT driver_number, position, toUnixTimestamp64Milli(date) AS date_ms
-           FROM openf1_positions FINAL WHERE session_key = {sessionKey:UInt32}`,
-          { sessionKey },
-        );
-    const intervals = live
-      ? await this.query<Record<string, unknown>>(
-          `SELECT driver_number, gap_to_leader, \`interval\` AS gap_interval,
-                  toUnixTimestamp64Milli(date) AS date_ms
-           FROM live_messages FINAL
-           WHERE session_key = {sessionKey:UInt32} AND topic = 'v1/intervals'`,
-          { sessionKey },
-        )
-      : await this.query<Record<string, unknown>>(
-          `SELECT driver_number, gap_to_leader, \`interval\` AS gap_interval,
-                  toUnixTimestamp64Milli(date) AS date_ms
-           FROM openf1_intervals FINAL WHERE session_key = {sessionKey:UInt32}`,
-          { sessionKey },
-        );
+    const cached = this.timingCache.get(sessionKey);
+    const now = Date.now();
+    if (cached?.value && now - cached.at < 250) return cached.value;
+    if (cached?.pending) return cached.pending;
+    const pending = this.loadTiming(sessionKey);
+    this.timingCache.set(sessionKey, { at: now, pending });
+    try {
+      const value = await pending;
+      this.timingCache.set(sessionKey, { at: Date.now(), value });
+      return value;
+    } catch (error) {
+      this.timingCache.delete(sessionKey);
+      throw error;
+    }
+  }
+
+  private async loadTiming(sessionKey: number): Promise<TimingResponse> {
+    const [session, drivers, liveProbe, compounds, stops, bestLaps, lastLaps, stintLaps] = await Promise.all([
+      this.loadSession(sessionKey),
+      this.drivers(sessionKey),
+      this.query<{ n: string }>(
+        `SELECT 1 AS n FROM live_messages
+         WHERE session_key = {sessionKey:UInt32} AND topic = 'v1/position'
+         LIMIT 1`,
+        { sessionKey },
+      ),
+      this.currentCompounds(sessionKey),
+      this.pitCounts(sessionKey),
+      this.bestLaps(sessionKey),
+      this.lastLaps(sessionKey),
+      this.stintLaps(sessionKey),
+    ]);
+    const live = liveProbe.length > 0;
+    const [positions, intervals, mode] = await Promise.all([
+      live ? this.latestLivePositions(sessionKey) : this.latestHistoricalPositions(sessionKey),
+      live ? this.latestLiveIntervals(sessionKey) : this.latestHistoricalIntervals(sessionKey),
+      this.feedMode(sessionKey, live),
+    ]);
     const latestPos = latestByDriver(positions);
     const latestGap = latestByDriver(intervals);
-    const compounds = await this.currentCompounds(sessionKey);
-    const stops = await this.pitCounts(sessionKey);
-    const laps = await this.lapIndex(sessionKey);
-    const lastLaps = await this.lastLaps(sessionKey);
-    const stintLaps = await this.stintLaps(sessionKey);
     const rows = [...latestPos.entries()]
       .map(([driverNumber, position]) => {
         const driver = drivers.get(driverNumber);
@@ -278,7 +313,7 @@ export class ClickHouseStore implements PitwallStore {
           interval: textOrNull(gap?.gap_interval),
           compound: compounds.get(driverNumber) ?? null,
           pitStops: stops.get(driverNumber) ?? 0,
-          bestLap: laps.get(driverNumber)?.bestLap ?? null,
+          bestLap: bestLaps.get(driverNumber) ?? null,
           lastLap: lastLaps.get(driverNumber) ?? null,
           stintLap: stintLaps.get(driverNumber) ?? null,
           dateMs: num(position.date_ms),
@@ -293,7 +328,7 @@ export class ClickHouseStore implements PitwallStore {
       location: session.location,
       circuit: session.circuit,
       source: live ? "live" : "historical",
-      mode: await this.feedMode(sessionKey, live),
+      mode,
       dataset: this.source,
       asOf: asOf ? new Date(asOf).toISOString().replace(".000Z", "Z") : null,
       rows: rows.map(({ dateMs: _dateMs, ...row }) => row),
@@ -537,56 +572,217 @@ export class ClickHouseStore implements PitwallStore {
   async telemetry(sessionKey: number, driverNumber?: number, compareTo?: number): Promise<TelemetryResponse> {
     const timing = await this.timing(sessionKey);
     const wanted = [driverNumber, compareTo].filter((value): value is number => value !== undefined);
-    const rows = await this.query<Record<string, unknown>>(
-      `SELECT driver_number, distance, speed, throttle, brake, n_gear, rpm, drs
-       FROM car_telemetry FINAL
+    const counts = await this.query<{ driver_number: number; n: string }>(
+      `SELECT driver_number, count() AS n
+       FROM car_telemetry
        WHERE session_key = {sessionKey:UInt32}
-       ORDER BY driver_number, date`,
+         AND date >= (
+           SELECT max(date) - INTERVAL 6 MINUTE FROM car_telemetry WHERE session_key = {sessionKey:UInt32}
+         )
+       GROUP BY driver_number`,
       { sessionKey },
     );
-    const counts = new Map<number, number>();
-    for (const row of rows) {
-      const number = num(row.driver_number);
-      counts.set(number, (counts.get(number) ?? 0) + 1);
-    }
-    const numbers = wanted.length ? wanted : pickTelemetryDrivers(timing.rows, (number) => counts.get(number) ?? 0);
+    const countOf = new Map(counts.map((row) => [num(row.driver_number), num(row.n)]));
+    const numbers = wanted.length ? wanted : pickTelemetryDrivers(timing.rows, (number) => countOf.get(number) ?? 0);
+    const rows = numbers.length
+      ? await this.query<Record<string, unknown>>(
+          `SELECT driver_number, toUnixTimestamp64Milli(date) AS date_ms,
+                  distance, speed, throttle, brake, n_gear, rpm, drs
+           FROM car_telemetry FINAL
+           WHERE session_key = {sessionKey:UInt32}
+             AND driver_number IN {drivers:Array(UInt16)}
+             AND date >= (
+               SELECT max(date) - INTERVAL 6 MINUTE FROM car_telemetry WHERE session_key = {sessionKey:UInt32}
+             )
+           ORDER BY driver_number, date`,
+          { sessionKey, drivers: numbers },
+        )
+      : [];
+    const filled = fillMissingDistance(
+      rows.map((row) => ({
+        driverNumber: num(row.driver_number),
+        dateMs: num(row.date_ms),
+        distance: numOrNull(row.distance),
+        speed: numOrNull(row.speed),
+        throttle: numOrNull(row.throttle),
+        brake: numOrNull(row.brake),
+        gear: numOrNull(row.n_gear),
+        rpm: numOrNull(row.rpm),
+        drs: numOrNull(row.drs),
+      })),
+    );
     return {
       sessionKey,
-      drivers: numbers.map((number) => ({
-        driverNumber: number,
-        acronym: timing.rows.find((row) => row.driverNumber === number)?.acronym ?? "",
-        teamColour: timing.rows.find((row) => row.driverNumber === number)?.teamColour ?? "",
-        samples: rows
-          .filter((row) => num(row.driver_number) === number)
-          .map((row) => ({
-            distance: numOrNull(row.distance),
-            speed: numOrNull(row.speed),
-            throttle: numOrNull(row.throttle),
-            brake: numOrNull(row.brake),
-            gear: numOrNull(row.n_gear),
-            rpm: numOrNull(row.rpm),
-            drs: numOrNull(row.drs),
-          })),
-      })),
+      drivers: numbers.map((number) => {
+        const samples = thinSamples(
+          filled.filter((sample) => sample.driverNumber === number),
+          500,
+        );
+        return {
+          driverNumber: number,
+          acronym: timing.rows.find((row) => row.driverNumber === number)?.acronym ?? "",
+          teamColour: timing.rows.find((row) => row.driverNumber === number)?.teamColour ?? "",
+          samples: samples.map(({ driverNumber: _driver, dateMs: _date, ...sample }) => sample),
+        };
+      }),
     };
   }
 
   async snapshot(sessionKey: number): Promise<SnapshotResponse> {
-    const [timing, raceControl, weather] = await Promise.all([
+    const [timing, raceControl, weather, outline, fixes] = await Promise.all([
       this.timing(sessionKey),
       this.raceControl(sessionKey),
       this.weather(sessionKey),
+      this.trackOutline(sessionKey),
+      this.trackFixes(sessionKey),
     ]);
-    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather };
+    const track = buildTrackMap({
+      fixes,
+      rows: timing.rows.map((row) => ({
+        driverNumber: row.driverNumber,
+        position: row.position,
+        gapToLeader: row.gapToLeader,
+      })),
+      fallbackOutline: outline,
+    });
+    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather, track };
+  }
+
+  private async trackOutline(sessionKey: number): Promise<TrackPoint[]> {
+    const cached = this.outlineCache.get(sessionKey);
+    if (cached && Date.now() - cached.at < 8000) return cached.outline;
+    const rows =
+      (await this.tryQuery<{ x: number; y: number; driver_number: number }>(
+        `SELECT driver_number, x, y
+         FROM (
+           SELECT driver_number, x, y, date
+           FROM car_telemetry
+           WHERE session_key = {sessionKey:UInt32}
+             AND x IS NOT NULL AND y IS NOT NULL
+             AND driver_number = (
+               SELECT driver_number
+               FROM car_telemetry
+               WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL AND y IS NOT NULL
+               GROUP BY driver_number
+               ORDER BY count() DESC
+               LIMIT 1
+             )
+             AND date >= (
+               SELECT ifNull(max(date), toDateTime64(0, 3, 'UTC')) - INTERVAL 3 MINUTE
+               FROM car_telemetry
+               WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL
+             )
+           ORDER BY date DESC
+           LIMIT 900
+         )
+         ORDER BY date`,
+        { sessionKey },
+      )) ?? [];
+    const outline = outlineFromSamples(rows.map((row) => ({ driverNumber: num(row.driver_number), x: num(row.x), y: num(row.y) })));
+    this.outlineCache.set(sessionKey, { at: Date.now(), outline });
+    return outline;
+  }
+
+  private async trackFixes(sessionKey: number): Promise<TrackFix[]> {
+    const live = await this.tryQuery<Record<string, unknown>>(
+      `SELECT driver_number, x, y, z
+       FROM live_car_position FINAL
+       WHERE session_key = {sessionKey:UInt32}`,
+      { sessionKey },
+    );
+    const rows = live?.length
+      ? live
+      : ((await this.tryQuery<Record<string, unknown>>(
+          `SELECT driver_number,
+                  argMax(x, date) AS x,
+                  argMax(y, date) AS y,
+                  argMax(z, date) AS z
+           FROM car_telemetry
+           WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL AND y IS NOT NULL
+           GROUP BY driver_number`,
+          { sessionKey },
+        )) ?? []);
+    return rows
+      .map((row) => ({
+        driverNumber: num(row.driver_number),
+        x: num(row.x),
+        y: num(row.y),
+        z: numOrNull(row.z),
+      }))
+      .filter((row) => Number.isFinite(row.x) && Number.isFinite(row.y));
   }
 
   private async drivers(sessionKey: number) {
-    const rows = await this.query<DriverRow>(
-      `SELECT driver_number, name_acronym, full_name, team_name, team_colour
-       FROM openf1_drivers FINAL WHERE session_key = {sessionKey:UInt32}`,
+    // A DriverList delta used to replace the car with blank names. Prefer any
+    // non-empty name from this session, then from another session in the same year.
+    const rows =
+      (await this.tryQuery<DriverRow>(
+        `SELECT
+           driver_number,
+           argMax(name_acronym, (name_acronym != '', session_key = {sessionKey:UInt32}, ingested_at)) AS name_acronym,
+           argMax(full_name, (full_name != '', session_key = {sessionKey:UInt32}, ingested_at)) AS full_name,
+           argMax(team_name, (team_name != '', session_key = {sessionKey:UInt32}, ingested_at)) AS team_name,
+           argMax(team_colour, (team_colour != '', session_key = {sessionKey:UInt32}, ingested_at)) AS team_colour
+         FROM openf1_drivers
+         WHERE session_key IN (
+           SELECT session_key FROM openf1_sessions
+           WHERE year = (SELECT year FROM openf1_sessions WHERE session_key = {sessionKey:UInt32} LIMIT 1)
+         )
+         GROUP BY driver_number`,
+        { sessionKey },
+      )) ??
+      (await this.query<DriverRow>(
+        `SELECT driver_number, name_acronym, full_name, team_name, team_colour
+         FROM openf1_drivers FINAL WHERE session_key = {sessionKey:UInt32}`,
+        { sessionKey },
+      ));
+    return new Map(rows.map((row) => [num(row.driver_number), row]));
+  }
+
+  private latestLivePositions(sessionKey: number) {
+    return this.query<Record<string, unknown>>(
+      `SELECT driver_number, argMax(position, date) AS position, toUnixTimestamp64Milli(max(date)) AS date_ms
+       FROM live_messages FINAL
+       WHERE session_key = {sessionKey:UInt32} AND topic = 'v1/position' AND position IS NOT NULL
+       GROUP BY driver_number`,
       { sessionKey },
     );
-    return new Map(rows.map((row) => [num(row.driver_number), row]));
+  }
+
+  private latestHistoricalPositions(sessionKey: number) {
+    return this.query<Record<string, unknown>>(
+      `SELECT driver_number, argMax(position, date) AS position, toUnixTimestamp64Milli(max(date)) AS date_ms
+       FROM openf1_positions FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       GROUP BY driver_number`,
+      { sessionKey },
+    );
+  }
+
+  private latestLiveIntervals(sessionKey: number) {
+    return this.query<Record<string, unknown>>(
+      `SELECT driver_number,
+              argMax(gap_to_leader, date) AS gap_to_leader,
+              argMax(\`interval\`, date) AS gap_interval,
+              toUnixTimestamp64Milli(max(date)) AS date_ms
+       FROM live_messages FINAL
+       WHERE session_key = {sessionKey:UInt32} AND topic = 'v1/intervals'
+       GROUP BY driver_number`,
+      { sessionKey },
+    );
+  }
+
+  private latestHistoricalIntervals(sessionKey: number) {
+    return this.query<Record<string, unknown>>(
+      `SELECT driver_number,
+              argMax(gap_to_leader, date) AS gap_to_leader,
+              argMax(\`interval\`, date) AS gap_interval,
+              toUnixTimestamp64Milli(max(date)) AS date_ms
+       FROM openf1_intervals FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       GROUP BY driver_number`,
+      { sessionKey },
+    );
   }
 
   private async currentCompounds(sessionKey: number) {
@@ -620,6 +816,18 @@ export class ClickHouseStore implements PitwallStore {
     return live ? "LIVE" : "HISTORICAL";
   }
 
+  private async bestLaps(sessionKey: number) {
+    const rows = await this.query<Record<string, unknown>>(
+      `SELECT driver_number,
+              minIf(lap_duration, lap_duration IS NOT NULL AND NOT is_pit_out_lap) AS best_lap
+       FROM openf1_laps FINAL
+       WHERE session_key = {sessionKey:UInt32}
+       GROUP BY driver_number`,
+      { sessionKey },
+    );
+    return new Map(rows.map((row) => [num(row.driver_number), roundOrNull(row.best_lap)]));
+  }
+
   private async lastLaps(sessionKey: number) {
     const rows = await this.query<Record<string, unknown>>(
       `SELECT driver_number, argMax(lap_duration, lap_number) AS last_lap
@@ -641,11 +849,6 @@ export class ClickHouseStore implements PitwallStore {
       { sessionKey },
     );
     return new Map(rows.map((row) => [num(row.driver_number), num(row.stint_laps)]));
-  }
-
-  private async lapIndex(sessionKey: number) {
-    const rows = await this.driverLaps(sessionKey);
-    return new Map(rows.map((row) => [row.driverNumber, row]));
   }
 
   private async driverLaps(sessionKey: number): Promise<LapDriver[]> {

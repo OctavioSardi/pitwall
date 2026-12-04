@@ -24,6 +24,19 @@ describe("fixture API", () => {
     const timing = await app.inject({ method: "GET", url: "/v1/sessions/9165/timing" });
     expect(timing.json().rows[0]).toMatchObject({ driverNumber: 55, acronym: "SAI", position: 1 });
 
+    const current = await app.inject({ method: "GET", url: "/v1/sessions/current" });
+    expect(current.json()).toMatchObject({ sessionKey: 9165, year: 2023, leader: { acronym: "SAI" } });
+
+    const snapshot = await app.inject({ method: "GET", url: "/v1/sessions/9165/snapshot" });
+    expect(snapshot.statusCode).toBe(200);
+    const body = snapshot.json();
+    expect(body.track.source).toBe("derived");
+    expect(body.track.outline.length).toBeGreaterThan(20);
+    expect(body.track.cars).toHaveLength(body.timing.rows.length);
+    expect(body.track.cars.find((car: { driverNumber: number }) => car.driverNumber === 55)).toMatchObject({
+      driverNumber: 55,
+    });
+
     const compare = await app.inject({
       method: "GET",
       url: "/v1/sessions/9165/compare?driverA=1&driverB=16",

@@ -106,6 +106,39 @@ def test_recorded_z_frames_decode_car_data_and_position() -> None:
     assert gps[0]["y"] == 67890
 
 
+def test_position_z_keeps_xyz_and_skips_a_car_with_no_coordinates() -> None:
+    mirror = LiveTimingMirror()
+    mirror.session_key = 11430
+    mirror.meeting_key = 1266
+    rows = mirror.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "Position.z",
+                {
+                    "Position": [
+                        {
+                            "Timestamp": "2026-12-04T10:00:00.100Z",
+                            "Entries": {
+                                "43": {"X": 12.5, "Y": -4.25, "Z": 1.5},
+                                "1": {"Status": "OffTrack"},
+                            },
+                        }
+                    ]
+                },
+                "",
+            ],
+        }
+    )
+    assert len(rows) == 1
+    assert rows[0]["driver_number"] == 43
+    assert rows[0]["x"] == 12.5
+    assert rows[0]["y"] == -4.25
+    assert rows[0]["z"] == 1.5
+    assert rows[0]["topic"] == "v1/telemetry"
+
+
 def test_deep_merge_ignores_kf_and_keeps_unrelated_fields() -> None:
     merged = deep_merge(
         {"Lines": {"1": {"Position": "1", "LastLapTime": {"Value": "1:36.575"}}}},
@@ -178,6 +211,87 @@ def test_protocol_frames_and_topic_gating() -> None:
     assert rest == ""
     assert frames[0]["protocol"] == "json"
     assert frames[1]["target"] == "Subscribe"
+
+
+def test_driver_list_delta_keeps_the_name_and_a_list_before_session_info_is_flushed() -> None:
+    recorded = _frames()
+    mirror = LiveTimingMirror()
+    mirror.apply(recorded["snapshot"])
+    delta = mirror.apply(
+        {"type": 1, "target": "feed", "arguments": ["DriverList", {"1": {"Line": 3}}, ""]}
+    )
+    driver = next(row for row in delta if row["topic"] == "v1/drivers" and row["driver_number"] == 1)
+    assert driver["name_acronym"] == "VER"
+    assert driver["full_name"] == "Max VERSTAPPEN"
+    assert driver["team_colour"] == "3671C6"
+
+    early = LiveTimingMirror()
+    dropped = early.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "DriverList",
+                {
+                    "43": {
+                        "RacingNumber": "43",
+                        "FullName": "Franco COLAPINTO",
+                        "Tla": "COL",
+                        "TeamName": "Alpine",
+                        "TeamColour": "FF87BC",
+                        "BroadcastName": "F COLAPINTO",
+                    }
+                },
+                "",
+            ],
+        }
+    )
+    assert dropped == []
+    assert early.session_key == 0
+    flushed = early.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "SessionInfo",
+                {
+                    "Key": 11430,
+                    "Name": "Practice 2",
+                    "Type": "Practice",
+                    "StartDate": "2026-12-04T10:00:00Z",
+                    "Meeting": {
+                        "Key": 1266,
+                        "Location": "Yas Island",
+                        "Country": {"Name": "Abu Dhabi", "Code": "ARE"},
+                        "Circuit": {"ShortName": "Yas Marina"},
+                    },
+                },
+                "2026-12-04T10:00:01Z",
+            ],
+        }
+    )
+    named = next(row for row in flushed if row["topic"] == "v1/drivers")
+    assert named["session_key"] == 11430
+    assert named["driver_number"] == 43
+    assert named["name_acronym"] == "COL"
+    assert named["full_name"] == "Franco COLAPINTO"
+
+
+def test_negotiate_continues_when_options_returns_405_and_reads_the_post_cookie() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "OPTIONS":
+            return httpx.Response(405)
+        assert "cookie" not in {key.lower() for key in request.headers}
+        return httpx.Response(
+            200,
+            json={"connectionToken": "conn-405"},
+            headers={"set-cookie": "AWSALBCORS=from-post; Path=/"},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        connection, cookie = negotiate(client, "https://livetiming.formula1.com/signalrcore", None)
+    assert connection == "conn-405"
+    assert cookie == "from-post"
 
 
 def test_negotiate_sends_the_sticky_cookie_and_optional_bearer_token() -> None:

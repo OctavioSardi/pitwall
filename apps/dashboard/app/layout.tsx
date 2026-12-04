@@ -1,16 +1,23 @@
 import type { Metadata } from "next";
-import { Barlow_Condensed, Source_Sans_3 } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const display = Barlow_Condensed({
-  subsets: ["latin"],
+// Vendored latin subsets. next/font/google fetches fonts.googleapis.com at
+// build time, and that request intermittently fails in CI.
+const display = localFont({
+  src: [
+    { path: "./fonts/barlow-condensed-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/barlow-condensed-600.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/barlow-condensed-700.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-display",
-  weight: ["500", "600", "700"],
+  display: "swap",
 });
-const text = Source_Sans_3({
-  subsets: ["latin"],
+const text = localFont({
+  src: "./fonts/source-sans-3.woff2",
   variable: "--font-text",
-  weight: ["400", "600", "700"],
+  weight: "400 700",
+  display: "swap",
 });
 
 export const metadata: Metadata = {

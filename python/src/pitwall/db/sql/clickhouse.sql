@@ -273,6 +273,18 @@ CREATE TABLE IF NOT EXISTS car_telemetry (
     drs Nullable(UInt8),
     x Nullable(Float64),
     y Nullable(Float64),
+    z Nullable(Float64),
     ingested_at DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(ingested_at)
 ORDER BY (session_key, driver_number, date);
+
+CREATE TABLE IF NOT EXISTS live_car_position (
+    session_key UInt32,
+    driver_number UInt16,
+    date DateTime64(3, 'UTC'),
+    x Float64,
+    y Float64,
+    z Nullable(Float64),
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key, driver_number);

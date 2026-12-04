@@ -26,6 +26,7 @@ import type {
 import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
 import { pickTelemetryDrivers } from "./telemetry.js";
+import { buildTrackMap, marinaOutline } from "./track.js";
 import type { PitwallStore } from "./types.js";
 
 interface Catalog {
@@ -125,8 +126,17 @@ export class FixtureStore implements PitwallStore {
   }
 
   async currentSession() {
-    const key = String(Math.max(...Object.keys(this.catalog.sessions).map(Number)));
-    return this.sessionState(Number(key));
+    const bundles = Object.values(this.catalog.sessions);
+    const withRows = bundles.filter((bundle) => bundle.timing.rows.length > 0);
+    const pool = (withRows.length ? withRows : bundles).slice().sort((left, right) => {
+      const leftMs = Date.parse(left.session.dateStart ?? "") || 0;
+      const rightMs = Date.parse(right.session.dateStart ?? "") || 0;
+      if (leftMs !== rightMs) return rightMs - leftMs;
+      return right.session.sessionKey - left.session.sessionKey;
+    });
+    const best = pool[0];
+    if (!best) throw new NotFoundError("No OpenF1 sessions loaded");
+    return this.sessionState(best.session.sessionKey);
   }
 
   async session(sessionKey: number) {
@@ -268,7 +278,15 @@ export class FixtureStore implements PitwallStore {
       this.raceControl(sessionKey),
       this.weather(sessionKey),
     ]);
-    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather };
+    const track = buildTrackMap({
+      rows: timing.rows.map((row) => ({
+        driverNumber: row.driverNumber,
+        position: row.position,
+        gapToLeader: row.gapToLeader,
+      })),
+      fallbackOutline: marinaOutline(),
+    });
+    return { sessionKey, mode: timing.mode, asOf: timing.asOf, timing, raceControl, weather, track };
   }
 
   private findSession(sessionKey: number): SessionResponse {

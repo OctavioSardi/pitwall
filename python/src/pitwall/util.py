@@ -122,4 +122,5 @@ NATURAL_KEYS: dict[str, tuple[str, ...]] = {
     "live_feed": ("session_key",),
     "live_timing_state": ("session_key", "generation", "driver_number"),
     "car_telemetry": ("session_key", "driver_number", "date"),
+    "live_car_position": ("session_key", "driver_number"),
 }

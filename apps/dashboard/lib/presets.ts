@@ -1,4 +1,4 @@
-export const PANEL_IDS = ["timing", "focus", "control", "stints", "telemetry", "standings"] as const;
+export const PANEL_IDS = ["timing", "track", "focus", "control", "stints", "telemetry", "standings"] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
 export type PresetId = "race" | "telemetry" | "strategy";
 
@@ -14,6 +14,7 @@ export interface GridItem {
 
 export const PANEL_LABEL: Record<PanelId, string> = {
   timing: "Timing",
+  track: "Track",
   focus: "Focus",
   control: "Control",
   stints: "Stints",
@@ -22,7 +23,7 @@ export const PANEL_LABEL: Record<PanelId, string> = {
 };
 
 export const ROWS = 12;
-export const STORAGE_KEY = "pitwall.workbench.v1";
+export const STORAGE_KEY = "pitwall.workbench.v2";
 
 function item(i: PanelId, x: number, y: number, w: number, h: number): GridItem {
   return { i, x, y, w, h, minW: 2, minH: 3 };
@@ -41,13 +42,14 @@ export const PRESETS: Record<PresetId, Preset> = {
     id: "race",
     label: "Race Wall",
     short: "Wall",
-    visible: ["timing", "focus", "control", "stints", "telemetry"],
+    visible: ["timing", "track", "focus", "stints", "telemetry", "control"],
     layout: [
       item("timing", 0, 0, 4, 12),
-      item("focus", 4, 0, 4, 5),
-      item("control", 4, 5, 4, 7),
-      item("stints", 8, 0, 4, 6),
-      item("telemetry", 8, 6, 4, 6),
+      { ...item("track", 4, 0, 4, 7), minH: 4 },
+      item("focus", 4, 7, 4, 5),
+      item("stints", 8, 0, 4, 4),
+      item("telemetry", 8, 4, 4, 4),
+      item("control", 8, 8, 4, 4),
       item("standings", 4, 0, 4, 6),
     ],
   },
@@ -61,6 +63,7 @@ export const PRESETS: Record<PresetId, Preset> = {
       item("timing", 8, 0, 4, 12),
       item("focus", 0, 8, 4, 4),
       item("stints", 4, 8, 4, 4),
+      { ...item("track", 0, 0, 8, 8), minH: 4 },
       item("control", 0, 8, 4, 4),
       item("standings", 4, 8, 4, 4),
     ],
@@ -77,11 +80,12 @@ export const PRESETS: Record<PresetId, Preset> = {
       item("control", 8, 0, 4, 6),
       item("focus", 8, 6, 4, 6),
       item("telemetry", 3, 0, 5, 8),
+      { ...item("track", 3, 0, 5, 8), minH: 4 },
     ],
   },
 };
 
-const PRIORITY: PanelId[] = ["timing", "telemetry", "stints", "focus", "control", "standings"];
+const PRIORITY: PanelId[] = ["timing", "track", "telemetry", "stints", "focus", "control", "standings"];
 
 export function pack(ids: PanelId[]): GridItem[] {
   const ordered = PRIORITY.filter((id) => ids.includes(id));
@@ -114,12 +118,22 @@ export function pack(ids: PanelId[]): GridItem[] {
                   [8, 0, 4, 6],
                   [8, 6, 4, 6],
                 ]
-              : [
+              : ordered.length === 6
+              ? [
                   [0, 0, 3, 12],
                   [3, 0, 3, 6],
                   [3, 6, 3, 6],
                   [6, 0, 3, 6],
                   [6, 6, 3, 6],
+                  [9, 0, 3, 12],
+                ]
+              : [
+                  [0, 0, 3, 12],
+                  [3, 0, 3, 6],
+                  [3, 6, 3, 6],
+                  [6, 0, 3, 4],
+                  [6, 4, 3, 4],
+                  [6, 8, 3, 4],
                   [9, 0, 3, 12],
                 ];
   return ordered.map((id, index) => {

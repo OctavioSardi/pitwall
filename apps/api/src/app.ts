@@ -142,22 +142,31 @@ export function buildApp(store: PitwallStore): FastifyInstance {
     const once = z.object({ once: z.coerce.number().int().optional() }).parse(request.query).once === 1;
     reply.hijack();
     const raw = reply.raw;
+    raw.socket?.setNoDelay(true);
     raw.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
+      "Content-Encoding": "identity",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     });
     raw.write("retry: 3000\n\n");
     let previous = "";
+    let inflight = false;
     const send = async () => {
-      const snapshot = await store.snapshot(params.sessionKey);
-      const body = JSON.stringify(SnapshotResponse.parse(snapshot));
-      if (body !== previous) {
-        raw.write(`event: snapshot\ndata: ${body}\n\n`);
-        previous = body;
-      } else {
-        raw.write(": keepalive\n\n");
+      if (inflight) return;
+      inflight = true;
+      try {
+        const snapshot = await store.snapshot(params.sessionKey);
+        const body = JSON.stringify(SnapshotResponse.parse(snapshot));
+        if (body !== previous) {
+          raw.write(`event: snapshot\ndata: ${body}\n\n`);
+          previous = body;
+        } else {
+          raw.write(": keepalive\n\n");
+        }
+      } finally {
+        inflight = false;
       }
     };
     try {
@@ -172,7 +181,7 @@ export function buildApp(store: PitwallStore): FastifyInstance {
     }
     const timer = setInterval(() => {
       void send().catch(() => undefined);
-    }, 1000);
+    }, 500);
     request.raw.on("close", () => {
       clearInterval(timer);
       if (!raw.writableEnded) raw.end();

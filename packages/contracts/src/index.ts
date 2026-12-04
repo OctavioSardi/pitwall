@@ -286,6 +286,24 @@ export const TelemetryResponse = z.object({
   drivers: z.array(TelemetryDriver),
 });
 
+export const TrackPoint = z.object({
+  x: z.number(),
+  y: z.number(),
+});
+
+export const TrackCar = z.object({
+  driverNumber: z.number(),
+  x: z.number(),
+  y: z.number(),
+  z: z.number().nullable(),
+});
+
+export const TrackMap = z.object({
+  outline: z.array(TrackPoint),
+  cars: z.array(TrackCar),
+  source: z.enum(["gps", "derived"]),
+});
+
 export const SnapshotResponse = z.object({
   sessionKey: z.number(),
   mode: FeedMode,
@@ -293,6 +311,7 @@ export const SnapshotResponse = z.object({
   timing: TimingResponse,
   raceControl: RaceControlResponse,
   weather: WeatherResponse,
+  track: TrackMap,
 });
 
 export type StandingsResponse = z.infer<typeof StandingsResponse>;
@@ -316,5 +335,6 @@ export type RaceControlResponse = z.infer<typeof RaceControlResponse>;
 export type WeatherResponse = z.infer<typeof WeatherResponse>;
 export type StrategyResponse = z.infer<typeof StrategyResponse>;
 export type TelemetryResponse = z.infer<typeof TelemetryResponse>;
+export type TrackMap = z.infer<typeof TrackMap>;
 export type SnapshotResponse = z.infer<typeof SnapshotResponse>;
 export type FeedMode = z.infer<typeof FeedMode>;

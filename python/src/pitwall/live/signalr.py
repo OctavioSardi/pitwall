@@ -150,6 +150,8 @@ class LiveTimingMirror:
 
     def apply(self, frame: dict[str, Any]) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
+        had_session = bool(self.session_key)
+        emitted_drivers = False
         for topic, payload, stamp in updates_in(frame):
             decoded = decode_deflated(payload) if str(topic).endswith(".z") else _as_object(payload)
             if isinstance(decoded, dict):
@@ -157,7 +159,22 @@ class LiveTimingMirror:
             else:
                 self.state[topic] = decoded
             self._capture_identity()
-            events.extend(normalize_update(topic, decoded if isinstance(decoded, dict) else {}, stamp, self))
+            # DriverList deltas often carry only the field that changed. Emit the
+            # merged car so a later "Line" patch cannot blank the name in ClickHouse.
+            source: Any = decoded
+            if topic == "DriverList" and isinstance(self.state.get("DriverList"), dict):
+                source = self.state["DriverList"]
+                emitted_drivers = bool(self.session_key)
+            events.extend(normalize_update(topic, source if isinstance(source, dict) else {}, stamp, self))
+        # The opening DriverList often arrives before SessionInfo. Those rows are
+        # dropped (no session key). Flush the merged list once the key is known.
+        if (
+            not had_session
+            and self.session_key
+            and not emitted_drivers
+            and isinstance(self.state.get("DriverList"), dict)
+        ):
+            events.extend(_drivers(self.state["DriverList"], self))
         return [event for event in events if event is not None]
 
     def _capture_identity(self) -> None:
@@ -344,12 +361,12 @@ def _drivers(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[str
                     "meeting_key": mirror.meeting_key,
                     "driver_number": racing,
                     "broadcast_name": driver.get("BroadcastName") or "",
-                    "full_name": driver.get("FullName") or "",
+                    "full_name": driver.get("FullName") or driver.get("BroadcastName") or "",
                     "first_name": driver.get("FirstName") or "",
                     "last_name": driver.get("LastName") or "",
-                    "name_acronym": driver.get("Tla") or "",
+                    "name_acronym": driver.get("Tla") or driver.get("TLA") or "",
                     "team_name": driver.get("TeamName") or "",
-                    "team_colour": str(driver.get("TeamColour") or "").replace("#", ""),
+                    "team_colour": str(driver.get("TeamColour") or driver.get("TeamColor") or "").replace("#", ""),
                     "date": "",
                 },
             )
@@ -517,6 +534,7 @@ def _car_data(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[st
                         "drs": _number(sample.get("drs")) or 0,
                         "x": None,
                         "y": None,
+                        "z": None,
                     },
                 )
             )
@@ -533,6 +551,10 @@ def _position_z(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[
         for number, entry in entries.items():
             if not isinstance(entry, dict):
                 continue
+            x = _coord(entry.get("X"))
+            y = _coord(entry.get("Y"))
+            if x is None or y is None:
+                continue
             events.append(
                 _emit(
                     "v1/telemetry",
@@ -548,8 +570,9 @@ def _position_z(payload: dict[str, Any], mirror: LiveTimingMirror) -> list[dict[
                         "n_gear": None,
                         "rpm": None,
                         "drs": None,
-                        "x": _number(entry.get("X")),
-                        "y": _number(entry.get("Y")),
+                        "x": x,
+                        "y": y,
+                        "z": _coord(entry.get("Z")),
                     },
                 )
             )
@@ -622,6 +645,16 @@ def _number(value: Any) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _coord(value: Any) -> float | None:
+    """World coordinate. Missing values stay missing so a partial packet cannot land at the origin."""
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _float(value: Any) -> float | None:
