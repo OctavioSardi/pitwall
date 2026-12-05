@@ -94,6 +94,40 @@ def test_a_car_data_row_does_not_clear_the_latest_position() -> None:
     assert positions[(11430, 43)]["x"] == 12.5
 
 
+def test_session_status_does_not_wipe_the_extrapolated_clock() -> None:
+    clocks: dict = {}
+    project_batch(
+        [
+            {
+                "topic": "v1/clock",
+                "session_key": 11430,
+                "date": "2026-12-04T13:35:14Z",
+                "clock_utc": "2026-12-04T13:35:14Z",
+                "extrapolating": True,
+                "remaining": "00:04:46",
+                "session_status": None,
+            }
+        ],
+        clocks=clocks,
+    )
+    project_batch(
+        [
+            {
+                "topic": "v1/clock",
+                "session_key": 11430,
+                "date": "2026-12-04T14:00:00Z",
+                "clock_utc": None,
+                "extrapolating": None,
+                "session_status": "Finished",
+            }
+        ],
+        clocks=clocks,
+    )
+    assert clocks[11430]["clock_utc"] == "2026-12-04T13:35:14Z"
+    assert clocks[11430]["extrapolating"] is True
+    assert clocks[11430]["session_status"] == "Finished"
+
+
 def test_seed_tables_load_the_telemetry_parquet() -> None:
     tables = seed_tables()
     rows = tables["car_telemetry"]

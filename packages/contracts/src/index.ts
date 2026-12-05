@@ -118,6 +118,15 @@ export const TimingResponse = z.object({
   mode: FeedMode,
   dataset: z.string(),
   asOf: z.string().nullable(),
+  clock: z
+    .object({
+      utc: z.string().nullable(),
+      extrapolating: z.boolean(),
+      status: z.string().nullable(),
+      remaining: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   rows: z.array(TimingRow),
 });
 

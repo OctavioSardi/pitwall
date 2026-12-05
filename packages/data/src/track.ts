@@ -39,7 +39,67 @@ export function marinaOutline(steps = 96): TrackPoint[] {
   return points;
 }
 
-export function outlineFromSamples(samples: { driverNumber: number; x: number; y: number }[]): TrackPoint[] {
+export interface TimedSample {
+  x: number;
+  y: number;
+  dateMs: number;
+}
+
+/**
+ * One clean lap from a time-ordered trace. Large jumps (pit lane, a missed
+ * packet, a car returning to the garage) start a new segment so they are not
+ * drawn as a chord across the circuit. The points of the lap are kept; a
+ * simplifying pass was collapsing Yas Marina's corners into long straights.
+ */
+export function cleanLapOutline(samples: TimedSample[]): TrackPoint[] {
+  const ordered = samples
+    .filter((sample) => Number.isFinite(sample.x) && Number.isFinite(sample.y) && Number.isFinite(sample.dateMs))
+    .sort((left, right) => left.dateMs - right.dateMs);
+  const segments = splitSegments(ordered);
+  let best: TimedSample[] = [];
+  let bestScore = -1;
+  for (const segment of segments) {
+    const lap = firstClosedLap(segment);
+    const score = lap ? 1_000_000 + lap.length : 0;
+    if (score > bestScore) {
+      bestScore = score;
+      best = lap ?? [];
+    }
+  }
+  if (best.length < 12) {
+    const longest = segments.reduce((left, right) => (left.length >= right.length ? left : right), [] as TimedSample[]);
+    if (longest.length >= 12) best = longest;
+  }
+  return best.map((point) => ({ x: round(point.x), y: round(point.y) }));
+}
+
+/** Closed laps outrank open traces. Denser laps outrank thinner ones. */
+export function lapQuality(points: TrackPoint[]): number {
+  if (points.length < 2) return 0;
+  const diag = boundingDiagonal(points);
+  const start = points[0];
+  const end = points[points.length - 1];
+  const closed = Boolean(start && end && diag > 0 && Math.hypot(end.x - start.x, end.y - start.y) <= diag * 0.06);
+  return (closed ? 1_000_000 : 0) + points.length;
+}
+
+export function outlineFromSamples(samples: { driverNumber: number; x: number; y: number; dateMs?: number }[]): TrackPoint[] {
+  const timed = samples.filter((sample) => sample.dateMs != null);
+  if (timed.length) {
+    const grouped = new Map<number, TimedSample[]>();
+    for (const sample of timed) {
+      const list = grouped.get(sample.driverNumber);
+      const point = { x: sample.x, y: sample.y, dateMs: sample.dateMs ?? 0 };
+      if (list) list.push(point);
+      else grouped.set(sample.driverNumber, [point]);
+    }
+    let best: TrackPoint[] = [];
+    for (const points of grouped.values()) {
+      const lap = cleanLapOutline(points);
+      if (lapQuality(lap) > lapQuality(best)) best = lap;
+    }
+    return best;
+  }
   const grouped = new Map<number, TrackPoint[]>();
   for (const sample of samples) {
     if (!Number.isFinite(sample.x) || !Number.isFinite(sample.y)) continue;
@@ -50,10 +110,9 @@ export function outlineFromSamples(samples: { driverNumber: number; x: number; y
   }
   let best: TrackPoint[] = [];
   for (const points of grouped.values()) {
-    if (pathLength(points) > pathLength(best)) best = points;
+    if (points.length > best.length) best = points;
   }
-  if (best.length < 8) return [];
-  return simplify(best, autoEpsilon(best));
+  return best.length >= 8 ? best : [];
 }
 
 export function buildTrackMap(input: {
@@ -125,7 +184,58 @@ function pointAlong(points: TrackPoint[], distance: number): TrackPoint {
   return first;
 }
 
-function autoEpsilon(points: TrackPoint[]): number {
+function splitSegments(points: TimedSample[]): TimedSample[][] {
+  if (!points.length) return [];
+  const steps: number[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1];
+    const point = points[index];
+    if (!previous || !point) continue;
+    const step = Math.hypot(point.x - previous.x, point.y - previous.y);
+    if (step > 0) steps.push(step);
+  }
+  steps.sort((left, right) => left - right);
+  const median = steps[Math.floor(steps.length / 2)] ?? 1;
+  const jump = Math.max(median * 20, boundingDiagonal(points) * 0.12);
+  const segments: TimedSample[][] = [];
+  let current: TimedSample[] = [];
+  const first = points[0];
+  if (first) current.push(first);
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1];
+    const point = points[index];
+    if (!previous || !point) continue;
+    const step = Math.hypot(point.x - previous.x, point.y - previous.y);
+    const gap = point.dateMs - previous.dateMs;
+    if (step > jump || gap > 5000) {
+      if (current.length) segments.push(current);
+      current = [point];
+    } else current.push(point);
+  }
+  if (current.length) segments.push(current);
+  return segments;
+}
+
+function firstClosedLap(points: TimedSample[]): TimedSample[] | null {
+  if (points.length < 30) return null;
+  const diag = boundingDiagonal(points);
+  const origin = points[0];
+  if (!origin || diag <= 0) return null;
+  const near = diag * 0.04;
+  const minTravel = diag * 1.5;
+  let travel = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const previous = points[index - 1];
+    const point = points[index];
+    if (!previous || !point) continue;
+    travel += Math.hypot(point.x - previous.x, point.y - previous.y);
+    if (travel < minTravel) continue;
+    if (Math.hypot(point.x - origin.x, point.y - origin.y) <= near) return points.slice(0, index + 1);
+  }
+  return null;
+}
+
+function boundingDiagonal(points: { x: number; y: number }[]): number {
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -136,48 +246,8 @@ function autoEpsilon(points: TrackPoint[]): number {
     minY = Math.min(minY, point.y);
     maxY = Math.max(maxY, point.y);
   }
-  return Math.max(Math.hypot(maxX - minX, maxY - minY) * 0.004, 1e-6);
-}
-
-function simplify(points: TrackPoint[], epsilon: number): TrackPoint[] {
-  if (points.length < 3) return points;
-  const keep = new Array<boolean>(points.length).fill(false);
-  keep[0] = true;
-  keep[points.length - 1] = true;
-  const stack: Array<[number, number]> = [[0, points.length - 1]];
-  while (stack.length) {
-    const range = stack.pop();
-    if (!range) break;
-    const [start, end] = range;
-    const left = points[start];
-    const right = points[end];
-    if (!left || !right) continue;
-    let farthest = -1;
-    let best = 0;
-    for (let index = start + 1; index < end; index += 1) {
-      const point = points[index];
-      if (!point) continue;
-      const distance = segmentDistance(point, left, right);
-      if (distance > best) {
-        best = distance;
-        farthest = index;
-      }
-    }
-    if (farthest >= 0 && best > epsilon) {
-      keep[farthest] = true;
-      stack.push([start, farthest], [farthest, end]);
-    }
-  }
-  return points.filter((_, index) => keep[index]);
-}
-
-function segmentDistance(point: TrackPoint, left: TrackPoint, right: TrackPoint): number {
-  const dx = right.x - left.x;
-  const dy = right.y - left.y;
-  const length = Math.hypot(dx, dy);
-  if (length === 0) return Math.hypot(point.x - left.x, point.y - left.y);
-  const t = Math.min(1, Math.max(0, ((point.x - left.x) * dx + (point.y - left.y) * dy) / (length * length)));
-  return Math.hypot(point.x - (left.x + t * dx), point.y - (left.y + t * dy));
+  if (!Number.isFinite(minX)) return 0;
+  return Math.hypot(maxX - minX, maxY - minY);
 }
 
 function round(value: number): number {

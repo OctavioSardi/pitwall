@@ -26,6 +26,7 @@ import type {
 import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
 import { pickTelemetryDrivers } from "./telemetry.js";
+import { rankTimingRows } from "./timing-order.js";
 import { buildTrackMap, marinaOutline } from "./track.js";
 import type { PitwallStore } from "./types.js";
 
@@ -145,7 +146,9 @@ export class FixtureStore implements PitwallStore {
 
   async timing(sessionKey: number) {
     const bundle = this.catalog.sessions[String(sessionKey)];
-    if (bundle) return bundle.timing;
+    if (bundle) {
+      return { ...bundle.timing, rows: rankTimingRows(bundle.timing.rows, bundle.timing.sessionName) };
+    }
     const session = this.findSession(sessionKey);
     return {
       sessionKey,

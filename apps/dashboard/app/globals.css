@@ -98,6 +98,10 @@ select option {
 .mode-live time { color: #ffe4df; }
 .mode-replay { background: var(--signal); color: var(--signal-ink); border-color: var(--signal); }
 .mode-replay time { color: #3d4614; }
+.mode-finished { background: #f4f1e4; color: #14160f; border-color: #f4f1e4; }
+.mode-finished time { color: #3c4434; }
+.mode-stale { background: #3a3320; color: #f5d90a; border-color: #f5d90a; }
+.mode-stale time { color: #f5d90a; }
 .dot { width: 6px; height: 6px; border-radius: 99px; background: currentColor; display: block; }
 .pulse { animation: pit-pulse 1.4s ease-out infinite; }
 @keyframes pit-pulse {

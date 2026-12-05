@@ -26,7 +26,8 @@ import { NotFoundError } from "./errors.js";
 import { latestWeather, trackBanner } from "./live.js";
 import { pickCurrentSession, type SessionCandidate } from "./session.js";
 import { fillMissingDistance, pickTelemetryDrivers, thinSamples } from "./telemetry.js";
-import { buildTrackMap, outlineFromSamples, type TrackFix, type TrackPoint } from "./track.js";
+import { rankTimingRows } from "./timing-order.js";
+import { buildTrackMap, cleanLapOutline, lapQuality, type TrackFix, type TrackPoint } from "./track.js";
 import type { PitwallStore } from "./types.js";
 
 export interface ClickHouseConfig {
@@ -49,6 +50,7 @@ export class ClickHouseStore implements PitwallStore {
   private readonly client: ClickHouseClient;
   private readonly timingCache = new Map<number, { at: number; value?: TimingResponse; pending?: Promise<TimingResponse> }>();
   private readonly outlineCache = new Map<number, { at: number; outline: TrackPoint[] }>();
+  private readonly bestOutline = new Map<number, TrackPoint[]>();
 
   constructor(config: ClickHouseConfig) {
     this.client = createClient({
@@ -275,7 +277,7 @@ export class ClickHouseStore implements PitwallStore {
   }
 
   private async loadTiming(sessionKey: number): Promise<TimingResponse> {
-    const [session, drivers, liveProbe, compounds, stops, bestLaps, lastLaps, stintLaps] = await Promise.all([
+    const [session, drivers, liveProbe, compounds, stops, bestLaps, lastLaps, stintLaps, clock] = await Promise.all([
       this.loadSession(sessionKey),
       this.drivers(sessionKey),
       this.query<{ n: string }>(
@@ -289,6 +291,7 @@ export class ClickHouseStore implements PitwallStore {
       this.bestLaps(sessionKey),
       this.lastLaps(sessionKey),
       this.stintLaps(sessionKey),
+      this.sessionClock(sessionKey),
     ]);
     const live = liveProbe.length > 0;
     const [positions, intervals, mode] = await Promise.all([
@@ -318,9 +321,9 @@ export class ClickHouseStore implements PitwallStore {
           stintLap: stintLaps.get(driverNumber) ?? null,
           dateMs: num(position.date_ms),
         };
-      })
-      .sort((a, b) => a.position - b.position || a.driverNumber - b.driverNumber);
-    const asOf = rows.reduce((max, row) => Math.max(max, row.dateMs), 0);
+      });
+    const ranked = rankTimingRows(rows, session.name, session.type);
+    const asOf = ranked.reduce((max, row) => Math.max(max, row.dateMs ?? 0), 0);
     return {
       sessionKey,
       sessionName: session.name,
@@ -331,7 +334,8 @@ export class ClickHouseStore implements PitwallStore {
       mode,
       dataset: this.source,
       asOf: asOf ? new Date(asOf).toISOString().replace(".000Z", "Z") : null,
-      rows: rows.map(({ dateMs: _dateMs, ...row }) => row),
+      clock,
+      rows: ranked.map(({ dateMs: _dateMs, ...row }) => row),
     };
   }
 
@@ -650,12 +654,13 @@ export class ClickHouseStore implements PitwallStore {
 
   private async trackOutline(sessionKey: number): Promise<TrackPoint[]> {
     const cached = this.outlineCache.get(sessionKey);
-    if (cached && Date.now() - cached.at < 8000) return cached.outline;
+    const kept = this.bestOutline.get(sessionKey) ?? [];
+    if (cached && Date.now() - cached.at < 8000) return kept.length ? kept : cached.outline;
     const rows =
-      (await this.tryQuery<{ x: number; y: number; driver_number: number }>(
-        `SELECT driver_number, x, y
+      (await this.tryQuery<{ x: number; y: number; date_ms: number }>(
+        `SELECT x, y, date_ms
          FROM (
-           SELECT driver_number, x, y, date
+           SELECT x, y, toUnixTimestamp64Milli(date) AS date_ms, date
            FROM car_telemetry
            WHERE session_key = {sessionKey:UInt32}
              AND x IS NOT NULL AND y IS NOT NULL
@@ -668,19 +673,39 @@ export class ClickHouseStore implements PitwallStore {
                LIMIT 1
              )
              AND date >= (
-               SELECT ifNull(max(date), toDateTime64(0, 3, 'UTC')) - INTERVAL 3 MINUTE
+               SELECT ifNull(max(date), toDateTime64(0, 3, 'UTC')) - INTERVAL 12 MINUTE
                FROM car_telemetry
                WHERE session_key = {sessionKey:UInt32} AND x IS NOT NULL
              )
            ORDER BY date DESC
-           LIMIT 900
+           LIMIT 4000
          )
          ORDER BY date`,
         { sessionKey },
       )) ?? [];
-    const outline = outlineFromSamples(rows.map((row) => ({ driverNumber: num(row.driver_number), x: num(row.x), y: num(row.y) })));
+    const candidate = cleanLapOutline(rows.map((row) => ({ x: num(row.x), y: num(row.y), dateMs: num(row.date_ms) })));
+    const outline = lapQuality(candidate) > lapQuality(kept) ? candidate : kept;
+    if (outline.length) this.bestOutline.set(sessionKey, outline);
     this.outlineCache.set(sessionKey, { at: Date.now(), outline });
     return outline;
+  }
+
+  private async sessionClock(sessionKey: number) {
+    const rows = await this.tryQuery<Record<string, unknown>>(
+      `SELECT if(clock_utc IS NULL, '', toString(clock_utc)) AS clock_utc,
+              extrapolating, session_status, remaining
+       FROM live_session_clock FINAL
+       WHERE session_key = {sessionKey:UInt32}`,
+      { sessionKey },
+    );
+    const row = rows?.[0];
+    if (!row) return null;
+    return {
+      utc: textOrNull(row.clock_utc),
+      extrapolating: row.extrapolating === true || row.extrapolating === 1 || row.extrapolating === "1",
+      status: textOrNull(row.session_status),
+      remaining: textOrNull(row.remaining),
+    };
   }
 
   private async trackFixes(sessionKey: number): Promise<TrackFix[]> {

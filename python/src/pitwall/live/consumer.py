@@ -16,6 +16,7 @@ def project_batch(
     messages: list[dict[str, Any]],
     state: dict[tuple[int, int, int], dict[str, Any]] | None = None,
     positions: dict[tuple[int, int], dict[str, Any]] | None = None,
+    clocks: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Split one consumer batch into idempotent table rows.
 
@@ -28,7 +29,10 @@ def project_batch(
         state = empty_timing_state()
     if positions is None:
         positions = {}
+    if clocks is None:
+        clocks = {}
     moved: list[dict[str, Any]] = []
+    clock_rows: list[dict[str, Any]] = []
     tables: dict[str, list[dict[str, Any]]] = {
         "live_messages": [],
         "openf1_positions": [],
@@ -44,6 +48,7 @@ def project_batch(
         "openf1_sessions": [],
         "car_telemetry": [],
         "live_car_position": [],
+        "live_session_clock": [],
     }
     feeds: dict[int, dict[str, Any]] = {}
     for message in messages:
@@ -74,10 +79,15 @@ def project_batch(
                 moved.append(located)
         elif topic == "v1/feed":
             _note_feed(feeds, message)
+        elif topic == "v1/clock":
+            noted = _note_clock(clocks, message)
+            if noted is not None:
+                clock_rows.append(noted)
     tables["live_messages"] = _envelope_rows(tables["live_messages"])
     tables["live_timing_state"] = timing_rows(state)
     tables["live_feed"] = list(feeds.values())
     tables["live_car_position"] = moved
+    tables["live_session_clock"] = clock_rows
     return tables
 
 
@@ -86,9 +96,10 @@ def write_batch(
     messages: list[dict[str, Any]],
     state: dict[tuple[int, int, int], dict[str, Any]] | None = None,
     positions: dict[tuple[int, int], dict[str, Any]] | None = None,
+    clocks: dict[int, dict[str, Any]] | None = None,
 ) -> int:
     client = ch.connect(settings)
-    tables = project_batch(messages, state=state, positions=positions)
+    tables = project_batch(messages, state=state, positions=positions, clocks=clocks)
     written = 0
     for name, rows in tables.items():
         written += ch.insert_rows(client, name, rows)
@@ -129,11 +140,12 @@ def consume(settings: Settings, *, until_idle: float | None = None) -> int:
     ch.init_schema(client)
     state = hydrate_timing_state(client)
     positions = hydrate_car_positions(client)
+    clocks = hydrate_session_clocks(client)
     total = 0
 
     def handler(batch: list[dict[str, Any]]) -> None:
         nonlocal total
-        total += write_batch(settings, batch, state=state, positions=positions)
+        total += write_batch(settings, batch, state=state, positions=positions, clocks=clocks)
 
     KafkaBus(settings.redpanda_brokers).consume_committed(
         kafka_topics(),
@@ -317,6 +329,64 @@ def hydrate_car_positions(client: Any) -> dict[tuple[int, int], dict[str, Any]]:
             "z": float(z) if z is not None else None,
         }
     return positions
+
+
+def hydrate_session_clocks(client: Any) -> dict[int, dict[str, Any]]:
+    result = client.query(
+        """
+        SELECT session_key, clock_utc, extrapolating, session_status, remaining, updated_at
+        FROM live_session_clock FINAL
+        """
+    )
+    clocks: dict[int, dict[str, Any]] = {}
+    for session_key, clock_utc, extrapolating, session_status, remaining, updated_at in result.result_rows:
+        clocks[int(session_key)] = {
+            "session_key": int(session_key),
+            "clock_utc": clock_utc,
+            "extrapolating": bool(extrapolating),
+            "session_status": session_status or "",
+            "remaining": remaining or "",
+            "updated_at": updated_at,
+        }
+    return clocks
+
+
+def _note_clock(clocks: dict[int, dict[str, Any]], message: dict[str, Any]) -> dict[str, Any] | None:
+    """Merge ExtrapolatedClock and SessionStatus. A status line must not wipe the last utc."""
+    if message.get("session_key") is None:
+        return None
+    key = int(message["session_key"])
+    current = clocks.get(key)
+    if current is None:
+        current = {
+            "session_key": key,
+            "clock_utc": None,
+            "extrapolating": False,
+            "session_status": "",
+            "remaining": "",
+            "updated_at": None,
+        }
+    changed = False
+    if message.get("clock_utc"):
+        current["clock_utc"] = message["clock_utc"]
+        changed = True
+    if message.get("extrapolating") is not None:
+        current["extrapolating"] = bool(message["extrapolating"])
+        changed = True
+    if message.get("session_status"):
+        current["session_status"] = str(message["session_status"])
+        changed = True
+    if message.get("remaining"):
+        current["remaining"] = str(message["remaining"])
+        changed = True
+    if not changed:
+        return None
+    stamp = parse_datetime(message.get("clock_utc") or message.get("date"))
+    current["updated_at"] = stamp
+    clocks[key] = current
+    if stamp is None:
+        return None
+    return current
 
 
 def _note_position(
