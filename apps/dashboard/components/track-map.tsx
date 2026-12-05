@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { teamHex } from "../lib/format";
-import type { TimingRow, TrackCar, TrackPoint } from "../lib/types";
+import { trackFrame } from "../lib/track-frame";
+import type { TrackCar, TrackPoint } from "../lib/types";
 
 interface DrawCar extends TrackCar {
   acronym: string;
@@ -22,7 +23,7 @@ export function TrackMap({
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const motion = useRef(new Map<number, { x: number; y: number; tx: number; ty: number }>());
-  const bounds = useMemo(() => frameOf(outline, cars), [outline, cars]);
+  const frame = useMemo(() => trackFrame([...outline, ...cars]), [outline, cars]);
 
   useEffect(() => {
     const live = new Set(cars.map((car) => car.driverNumber));
@@ -40,9 +41,11 @@ export function TrackMap({
   }, [cars]);
 
   useEffect(() => {
-    let frame = 0;
+    let frameId = 0;
     let last = performance.now();
-    const span = Math.max(bounds.width, bounds.height, 1);
+    const xs = cars.map((car) => car.x);
+    const ys = cars.map((car) => car.y);
+    const span = Math.max(Math.max(...xs, 0) - Math.min(...xs, 0), Math.max(...ys, 0) - Math.min(...ys, 0), 1);
     const jump = span * 0.18;
     const tick = (now: number) => {
       const dt = Math.min(50, now - last);
@@ -62,16 +65,15 @@ export function TrackMap({
           }
           const node = root.querySelector<SVGGElement>(`[data-car="${number}"]`);
           if (!node) continue;
-          const sx = bounds.pad + ((point.x - bounds.minX) / bounds.width) * bounds.inner;
-          const sy = bounds.pad + ((bounds.maxY - point.y) / bounds.height) * bounds.inner;
-          node.setAttribute("transform", `translate(${sx} ${sy})`);
+          const projected = frame.project(point);
+          node.setAttribute("transform", `translate(${projected.x} ${projected.y})`);
         }
       }
-      frame = requestAnimationFrame(tick);
+      frameId = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [bounds]);
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [frame, cars]);
 
   if (!outline.length && !cars.length) {
     return <p className="empty">No car positions for this session yet.</p>;
@@ -79,31 +81,23 @@ export function TrackMap({
 
   const path = outline
     .map((point) => {
-      const x = bounds.pad + ((point.x - bounds.minX) / bounds.width) * bounds.inner;
-      const y = bounds.pad + ((bounds.maxY - point.y) / bounds.height) * bounds.inner;
-      return `${x},${y}`;
+      const projected = frame.project(point);
+      return `${projected.x},${projected.y}`;
     })
     .join(" ");
   const ordered = [...cars].sort((left, right) => Number(left.driverNumber === focus) - Number(right.driverNumber === focus));
 
   return (
-    <svg
-      ref={svgRef}
-      className="track-map"
-      viewBox={`0 0 ${bounds.size} ${bounds.size}`}
-      role="img"
-      aria-label="Track map"
-    >
-      <rect width={bounds.size} height={bounds.size} fill="#12160f" />
+    <svg ref={svgRef} className="track-map" viewBox={`0 0 ${frame.size} ${frame.size}`} role="img" aria-label="Track map">
+      <rect width={frame.size} height={frame.size} fill="#12160f" />
       {path ? <polyline points={path} className="track-line" /> : null}
       {ordered.map((car) => {
         const point = motion.current.get(car.driverNumber) ?? { x: car.x, y: car.y };
-        const x = bounds.pad + ((point.x - bounds.minX) / bounds.width) * bounds.inner;
-        const y = bounds.pad + ((bounds.maxY - point.y) / bounds.height) * bounds.inner;
+        const projected = frame.project(point);
         const focused = car.driverNumber === focus;
         const label = car.acronym || String(car.driverNumber);
         return (
-          <g key={car.driverNumber} data-car={car.driverNumber} transform={`translate(${x} ${y})`}>
+          <g key={car.driverNumber} data-car={car.driverNumber} transform={`translate(${projected.x} ${projected.y})`}>
             <circle
               r={focused ? 11 : 7}
               fill={teamHex(car.teamColour)}
@@ -120,36 +114,4 @@ export function TrackMap({
       })}
     </svg>
   );
-}
-
-function frameOf(outline: TrackPoint[], cars: TrackCar[]) {
-  const points = [...outline, ...cars];
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const point of points) {
-    minX = Math.min(minX, point.x);
-    maxX = Math.max(maxX, point.x);
-    minY = Math.min(minY, point.y);
-    maxY = Math.max(maxY, point.y);
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    maxX = 1;
-    minY = 0;
-    maxY = 1;
-  }
-  const span = Math.max(maxX - minX, maxY - minY, 1);
-  const padWorld = span * 0.08;
-  minX -= padWorld;
-  maxX += padWorld;
-  minY -= padWorld;
-  maxY += padWorld;
-  const width = Math.max(maxX - minX, 1);
-  const height = Math.max(maxY - minY, 1);
-  const size = 1000;
-  const pad = 36;
-  const inner = size - pad * 2;
-  return { minX, maxX, minY, maxY, width, height, size, pad, inner };
 }

@@ -22,6 +22,12 @@ export interface Timing {
   circuit: string;
   mode: "LIVE" | "REPLAY" | "HISTORICAL";
   asOf: string | null;
+  clock?: {
+    utc: string | null;
+    extrapolating: boolean;
+    status: string | null;
+    remaining: string | null;
+  } | null;
   rows: TimingRow[];
 }
 

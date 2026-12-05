@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { pickCurrentSession } from "../src/session.ts";
 import { fillMissingDistance } from "../src/telemetry.ts";
-import { buildTrackMap, marinaOutline, outlineFromSamples } from "../src/track.ts";
+import { rankTimingRows } from "../src/timing-order.ts";
+import { buildTrackMap, cleanLapOutline, marinaOutline, outlineFromSamples } from "../src/track.ts";
 
 describe("pickCurrentSession", () => {
   it("prefers a live session over a later key that merely has older data", () => {
@@ -62,6 +63,68 @@ describe("buildTrackMap", () => {
     expect(map.source).toBe("gps");
     expect(map.cars[0]).toMatchObject({ driverNumber: 43, x: 10, y: 20, z: 3 });
     expect(outlineFromSamples([{ driverNumber: 1, x: 0, y: 0 }])).toEqual([]);
+  });
+});
+
+describe("rankTimingRows", () => {
+  it("orders a practice session by best lap and drops duplicate positions", () => {
+    const ranked = rankTimingRows(
+      [
+        { driverNumber: 63, position: 3, bestLap: 86.77, dateMs: 2 },
+        { driverNumber: 16, position: 3, bestLap: 87.105, dateMs: 3 },
+        { driverNumber: 6, position: 4, bestLap: 86.361, dateMs: 4 },
+        { driverNumber: 1, position: 1, bestLap: 86.073, dateMs: 1 },
+      ],
+      "Practice 2",
+    );
+    expect(ranked.map((row) => row.driverNumber)).toEqual([1, 6, 63, 16]);
+    expect(ranked.map((row) => row.position)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("keeps the newer race claim when two cars publish the same position", () => {
+    const ranked = rankTimingRows(
+      [
+        { driverNumber: 63, position: 3, bestLap: 90, dateMs: 200 },
+        { driverNumber: 16, position: 3, bestLap: 91, dateMs: 100 },
+        { driverNumber: 6, position: 4, bestLap: 92, dateMs: 150 },
+      ],
+      "Race",
+    );
+    expect(ranked.map((row) => [row.driverNumber, row.position])).toEqual([
+      [63, 3],
+      [16, 4],
+      [6, 5],
+    ]);
+  });
+});
+
+describe("cleanLapOutline", () => {
+  it("keeps a corner and drops the chord after a teleport", () => {
+    const lap: { x: number; y: number; dateMs: number }[] = [];
+    let t = 0;
+    const corners = [
+      [0, 0],
+      [100, 0],
+      [100, 40],
+      [0, 40],
+      [0, 0],
+    ];
+    for (let side = 0; side < 4; side += 1) {
+      const from = corners[side]!;
+      const to = corners[side + 1]!;
+      for (let step = 0; step < 40; step += 1) {
+        const blend = step / 40;
+        lap.push({ x: from[0]! + (to[0]! - from[0]!) * blend, y: from[1]! + (to[1]! - from[1]!) * blend, dateMs: t });
+        t += 100;
+      }
+    }
+    lap.push({ x: 0, y: 0, dateMs: t });
+    lap.push({ x: 500, y: 500, dateMs: t + 100 });
+    lap.push({ x: 520, y: 500, dateMs: t + 200 });
+    const outline = cleanLapOutline(lap);
+    expect(outline.some((point) => Math.hypot(point.x - 100, point.y - 40) < 2)).toBe(true);
+    expect(outline.some((point) => point.x > 200)).toBe(false);
+    expect(outline.length).toBeGreaterThan(100);
   });
 });
 

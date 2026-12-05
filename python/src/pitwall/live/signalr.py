@@ -34,6 +34,8 @@ FREE_TOPICS = (
     "TrackStatus",
     "LapCount",
     "SessionInfo",
+    "SessionStatus",
+    "ExtrapolatedClock",
     "TeamRadio",
 )
 SUBSCRIPTION_TOPICS = ("CarData.z", "Position.z")
@@ -162,9 +164,10 @@ class LiveTimingMirror:
             # DriverList deltas often carry only the field that changed. Emit the
             # merged car so a later "Line" patch cannot blank the name in ClickHouse.
             source: Any = decoded
-            if topic == "DriverList" and isinstance(self.state.get("DriverList"), dict):
-                source = self.state["DriverList"]
-                emitted_drivers = bool(self.session_key)
+            if topic in {"DriverList", "ExtrapolatedClock", "SessionStatus"} and isinstance(self.state.get(topic), dict):
+                source = self.state[topic]
+                if topic == "DriverList":
+                    emitted_drivers = bool(self.session_key)
             events.extend(normalize_update(topic, source if isinstance(source, dict) else {}, stamp, self))
         # The opening DriverList often arrives before SessionInfo. Those rows are
         # dropped (no session key). Flush the merged list once the key is known.
@@ -210,6 +213,10 @@ def normalize_update(
         return _drivers(payload, mirror)
     if topic == "SessionInfo":
         return _session(payload, mirror)
+    if topic == "SessionStatus":
+        return _session_status(payload, stamp, mirror)
+    if topic == "ExtrapolatedClock":
+        return _extrapolated_clock(payload, stamp, mirror)
     if topic == "RaceControlMessages":
         return _race_control(payload, mirror)
     if topic == "WeatherData":
@@ -457,6 +464,46 @@ def _weather(payload: dict[str, Any], stamp: str, mirror: LiveTimingMirror) -> l
     ]
 
 
+def _session_status(payload: dict[str, Any], stamp: str, mirror: LiveTimingMirror) -> list[dict[str, Any]]:
+    status = str(payload.get("Status") or payload.get("status") or "").strip()
+    if not status:
+        return []
+    return [
+        _emit(
+            "v1/clock",
+            {
+                "session_key": mirror.session_key,
+                "meeting_key": mirror.meeting_key,
+                "date": stamp,
+                "clock_utc": None,
+                "extrapolating": None,
+                "remaining": None,
+                "session_status": status,
+            },
+        )
+    ]
+
+
+def _extrapolated_clock(payload: dict[str, Any], stamp: str, mirror: LiveTimingMirror) -> list[dict[str, Any]]:
+    utc = str(payload.get("Utc") or payload.get("utc") or stamp or "")
+    if not utc:
+        return []
+    return [
+        _emit(
+            "v1/clock",
+            {
+                "session_key": mirror.session_key,
+                "meeting_key": mirror.meeting_key,
+                "date": utc,
+                "clock_utc": utc,
+                "extrapolating": _flag(payload.get("Extrapolating") if "Extrapolating" in payload else payload.get("extrapolating")),
+                "remaining": payload.get("Remaining") if "Remaining" in payload else payload.get("remaining"),
+                "session_status": None,
+            },
+        )
+    ]
+
+
 def _track_status(payload: dict[str, Any], stamp: str, mirror: LiveTimingMirror) -> list[dict[str, Any]]:
     mapped = TRACK_STATUS.get(str(payload.get("Status") or ""))
     if mapped is None:
@@ -645,6 +692,14 @@ def _number(value: Any) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _flag(value: Any) -> bool | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes"}
+    return bool(value)
 
 
 def _coord(value: Any) -> float | None:

@@ -27,6 +27,7 @@ _REQUIRED_TIMESTAMPS: dict[str, frozenset[str]] = {
     "live_timing_state": frozenset({"date"}),
     "car_telemetry": frozenset({"date"}),
     "live_car_position": frozenset({"date"}),
+    "live_session_clock": frozenset({"updated_at"}),
 }
 
 
@@ -95,7 +96,7 @@ def insert_rows(client: Any, table: str, rows: list[dict[str, Any]]) -> int:
         item = {}
         for column in logical:
             value = row.get(column)
-            if column in {"date", "date_start", "date_end"} or column.endswith("_at"):
+            if column in {"date", "date_start", "date_end", "clock_utc"} or column.endswith("_at"):
                 value = parse_datetime(value) if not hasattr(value, "isoformat") else value
             item[column] = value
         item["ingested_at"] = ingested_at

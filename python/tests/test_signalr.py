@@ -277,6 +277,43 @@ def test_driver_list_delta_keeps_the_name_and_a_list_before_session_info_is_flus
     assert named["full_name"] == "Franco COLAPINTO"
 
 
+def test_extrapolated_clock_merges_and_session_status_finishes_the_session() -> None:
+    mirror = LiveTimingMirror()
+    mirror.session_key = 11430
+    mirror.meeting_key = 1266
+    started = mirror.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": [
+                "ExtrapolatedClock",
+                {"Utc": "2026-12-04T13:35:14.250Z", "Remaining": "00:04:46", "Extrapolating": True},
+                "2026-12-04T13:35:14.250Z",
+            ],
+        }
+    )
+    assert started[0]["topic"] == "v1/clock"
+    assert started[0]["clock_utc"] == "2026-12-04T13:35:14.250Z"
+    assert started[0]["extrapolating"] is True
+    nudged = mirror.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": ["ExtrapolatedClock", {"Utc": "2026-12-04T13:35:15.250Z"}, "2026-12-04T13:35:15.250Z"],
+        }
+    )
+    assert nudged[0]["clock_utc"] == "2026-12-04T13:35:15.250Z"
+    assert nudged[0]["extrapolating"] is True
+    finished = mirror.apply(
+        {
+            "type": 1,
+            "target": "feed",
+            "arguments": ["SessionStatus", {"Status": "Finished"}, "2026-12-04T14:00:00Z"],
+        }
+    )
+    assert finished[0]["session_status"] == "Finished"
+
+
 def test_negotiate_continues_when_options_returns_405_and_reads_the_post_cookie() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "OPTIONS":

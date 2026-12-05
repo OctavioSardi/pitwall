@@ -14,6 +14,7 @@ STREAMS = (
     "drivers",
     "session",
     "telemetry",
+    "clock",
 )
 
 

@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import GridLayout, { useContainerWidth, type Compactor, type Layout } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
+import { sessionClockView } from "../lib/clock";
 import {
   compareTarget,
   flagKind,
   flagLabel,
-  formatClock,
   formatTemp,
   formatWind,
   getJson,
@@ -474,11 +474,7 @@ export function Workbench() {
             ))}
           </select>
         </label>
-        <div className={`status mode-${mode.toLowerCase()}`} title={streamState === "stream" ? "Streaming" : "Polling"}>
-          <i className={mode === "HISTORICAL" ? "dot" : "dot pulse"} />
-          <b>{mode}</b>
-          <time dateTime={snapshot?.timing.asOf ?? undefined}>{formatClock(snapshot?.timing.asOf ?? null)}</time>
-        </div>
+        <SessionClock mode={mode} asOf={snapshot?.timing.asOf ?? null} clock={snapshot?.timing.clock} streamState={streamState} />
         <div className={`flag flag-${flagKind(status)}`} title={snapshot?.raceControl.trackMessage ?? status}>
           <FlagSwatch kind={flagKind(status)} />
           <b>{flagLabel(status)}</b>
@@ -637,5 +633,36 @@ function FlagSwatch({ kind }: { kind: string }) {
     <svg className="swatch-flag" viewBox="0 0 18 12" aria-hidden="true">
       <rect width="18" height="12" fill={fill} />
     </svg>
+  );
+}
+
+function SessionClock({
+  mode,
+  asOf,
+  clock,
+  streamState,
+}: {
+  mode: string;
+  asOf: string | null;
+  clock?: { utc: string | null; extrapolating: boolean; status: string | null; remaining: string | null } | null;
+  streamState: "stream" | "poll";
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  const received = useRef<{ utc: string; at: number } | null>(null);
+  if (clock?.utc && received.current?.utc !== clock.utc) {
+    received.current = { utc: clock.utc, at: Date.now() };
+  }
+  const view = sessionClockView({ mode, asOf, clock, now, receivedAt: received.current?.at ?? null });
+  useEffect(() => {
+    if (!view.ticking) return;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [view.ticking, clock?.utc]);
+  return (
+    <div className={`status mode-${view.tone}`} title={streamState === "stream" ? "Streaming" : "Polling"}>
+      <i className={view.ticking ? "dot pulse" : "dot"} />
+      <b>{view.label}</b>
+      <time dateTime={clock?.utc ?? asOf ?? undefined}>{view.time}</time>
+    </div>
   );
 }

@@ -34,6 +34,8 @@ def normalize_live_payload(topic: str, payload: dict[str, Any]) -> dict[str, Any
         return _normalize_stint(topic_name, payload)
     if kind == "feed":
         return _normalize_feed(topic_name, payload)
+    if kind == "clock":
+        return _normalize_clock(topic_name, payload)
     if kind in {"drivers", "session", "telemetry"}:
         return _normalize_record(topic_name, payload)
     return None
@@ -185,6 +187,25 @@ def _normalize_feed(topic_name: str, payload: dict[str, Any]) -> dict[str, Any] 
             "date": raw_date if isinstance(raw_date, str) else _iso(raw_date),
             "mode": payload.get("mode") or "replay",
             "generation": as_int(payload.get("generation")) or 0,
+        }
+    )
+
+
+def _normalize_clock(topic_name: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    base = _session_fields(payload)
+    if base is None:
+        return None
+    raw_date = payload.get("date") or payload.get("clock_utc") or ""
+    return _stamp(
+        {
+            "topic": topic_name,
+            **base,
+            "driver_number": 0,
+            "date": raw_date if isinstance(raw_date, str) else _iso(raw_date),
+            "clock_utc": payload.get("clock_utc") or None,
+            "extrapolating": payload.get("extrapolating"),
+            "remaining": payload.get("remaining") or None,
+            "session_status": payload.get("session_status") or None,
         }
     )
 

@@ -288,3 +288,14 @@ CREATE TABLE IF NOT EXISTS live_car_position (
     ingested_at DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(ingested_at)
 ORDER BY (session_key, driver_number);
+
+CREATE TABLE IF NOT EXISTS live_session_clock (
+    session_key UInt32,
+    clock_utc Nullable(DateTime64(3, 'UTC')),
+    extrapolating Bool,
+    session_status LowCardinality(String),
+    remaining String,
+    updated_at DateTime64(3, 'UTC'),
+    ingested_at DateTime64(3, 'UTC')
+) ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (session_key);
